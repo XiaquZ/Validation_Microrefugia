@@ -3,7 +3,7 @@ library(dplyr)
 ####################################################################################
 #   Match the 140 SDM species to the species names of the forestREplot v3.1 herb
 #   and shrub layer and log every decision. The output (one row per SDM species x
-#   forestREplot name) is read by scripts 07-09 to translate forestREplot names
+#   forestREplot name) is read by scripts 07-07c to translate forestREplot names
 #   into SDM names before the CIT is calculated.
 #
 #   match_type:
@@ -44,7 +44,7 @@ if (!exists("sdm_sp")) {
 }
 stopifnot(length(sdm_sp) > 0)
 
-# Vegetation data of forestREplot v3.1 as used for the CIT (07-09): herb (H, SH)
+# Vegetation data of forestREplot v3.1 as used for the CIT (07-07c): herb (H, SH)
 # and shrub (S) layer, Europe; abundance 9999 = not surveyed / not monitored,
 # so no presence record
 # Duplicated datasets (same plots in two versions), keep one of each:
@@ -158,7 +158,7 @@ cat("SDM species used in the CIT:", n_distinct(used$sdm_species), "\n")
 #################   Appendix table: one row per SDM species  #######################
 ####################################################################################
 appendix_file <- "I:/DATA/output/CIT/AppendixTable_SpeciesMatch_SDM_forestREplot"
-min_species <- 3 # as in 07-09: plot-surveys with fewer SDM species get no CIT
+min_species <- 3 # as in 07-07c: plot-surveys with fewer SDM species get no CIT
 
 # Plot-surveys that get a CIT, and in how many of them each SDM species occurs
 veg_sdm <- sp_veg %>%

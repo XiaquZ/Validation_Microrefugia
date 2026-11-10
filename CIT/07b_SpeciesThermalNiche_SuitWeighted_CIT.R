@@ -6,11 +6,11 @@ library(tidyr)
 #   Species thermal niches (BIO5, BIO6) from the continuous (cloglog) SDM maps,
 #   and community-inferred temperature (CIT).
 #
-#   Threshold-free sensitivity check of 07_SpeciesThermalNiche_BinaryRange_CIT.R:
-#     - 07: random cells inside the p10 binary range, each cell weight 1.
+#   Threshold-free sensitivity check of 07c_SpeciesThermalNiche_BinaryRange_CIT.R:
+#     - 07c: random cells inside the p10 binary range, each cell weight 1.
 #     - Here: random cells over the whole map, each cell weighted by its
 #       suitability -> climate distribution of the cells the model expects to be
-#       occupied. Unlike the response curve (08), this multiplies the maxent
+#       occupied. Unlike the response curve (07), this multiplies the maxent
 #       ratio f_occ / f_bg by what is available in the landscape, so it does not
 #       depend on the background design (thickening radius) in the same way.
 #   Weighting instead of sampling with method = "weights" avoids reading the full
@@ -58,7 +58,7 @@ sample_suitability <- function(suit_file, species_name, clim, n_samp) {
               format(nrow(s), big.mark = ","),
               as.numeric(difftime(Sys.time(), t0, units = "mins"))))
 
-  # Extract in file order, as in 07
+  # Extract in file order, as in 07c
   s <- s[order(s$cell), ]
   t0 <- Sys.time()
   env <- terra::extract(clim, s[, c("x", "y")], ID = FALSE)
@@ -74,7 +74,7 @@ niche_one_species <- function(suit_file, clim, n_samp) {
   species_name <- sub(suit_prefix, "", tools::file_path_sans_ext(basename(suit_file)))
   sample_file <- file.path(out_dir, "samples_weighted", paste0(species_name, ".rds"))
 
-  # Resume, as in 07
+  # Resume, as in 07c
   if (file.exists(sample_file)) {
     cat("  samples found, sampling skipped\n")
     samples <- readRDS(sample_file)
@@ -140,7 +140,7 @@ write.csv(niches_w,
 # effective sample -> interpret with care
 niches_w %>% filter(w_low10 > 0.25 | ess < 1000)
 
-# Test check: weighted (this script) vs binary-range (07) densities
+# Test check: weighted (this script) vs binary-range (07c) densities
 if (test_run) {
   for (f in suit_files) {
     sp <- sub(suit_prefix, "", tools::file_path_sans_ext(basename(f)))
@@ -154,7 +154,7 @@ if (test_run) {
         plot(d_b, main = paste(sp, v), xlab = paste(v, "(°C)"),
              ylim = range(0, d_b$y, d_w$y))
         lines(d_w, col = "firebrick")
-        legend("topleft", c("binary range (07)", "suit-weighted"),
+        legend("topleft", c("binary range (07c)", "suit-weighted"),
                col = c("black", "firebrick"), lty = 1, bty = "n")
       } else {
         plot(d_w, main = paste(sp, v), xlab = paste(v, "(°C)"), col = "firebrick")
@@ -169,12 +169,12 @@ if (test_run) {
 ####################################################################################
 niches_w <- read.csv(file.path(out_dir, "Species_ThermalNiche_SuitWeighted_BIO5_BIO6.csv"))
 
-# Same species value as in 07
+# Same species value as in 07c
 niche_value <- "median"
 
 norm_name <- function(x) tolower(trimws(gsub("[_ ]+", " ", x)))
 
-# forestREplot name -> SDM name, as in 07 (from 06.1_SpeciesNameMatch_SDM_forestREplot.R)
+# forestREplot name -> SDM name, as in 07c (from 06.1_SpeciesNameMatch_SDM_forestREplot.R)
 sp_match <- read.csv("I:/DATA/output/CIT/SpeciesMatch_SDM_forestREplot.csv")
 sp_match <- sp_match[sp_match$used_in_cit & sp_match$match_type != "exact", ]
 syn_fr2sdm <- setNames(sp_match$sdm_species, sp_match$fr_species)
@@ -185,7 +185,7 @@ niche_wide <- niches_w %>%
   dplyr::select(species_key, variable, value = all_of(niche_value), width) %>%
   pivot_wider(names_from = variable, values_from = c(value, width))
 
-# Vegetation data, layers and 9999 values handled as in 07: herb (H, SH) and
+# Vegetation data, layers and 9999 values handled as in 07c: herb (H, SH) and
 # shrub (S) layer; 9999 = not surveyed / not monitored -> no presence, kept in
 # not_monitored for CIT changes between surveys (no pseudo-turnover)
 # Duplicated datasets (same plots in two versions), keep one of each:
@@ -241,10 +241,10 @@ cit_from <- function(d) {
     )
 }
 
-# Same filter as 07
+# Same filter as 07c
 min_species <- 3
 
-# Herb + shrub layer; herb layer only as sensitivity check (*_herb), as in 07
+# Herb + shrub layer; herb layer only as sensitivity check (*_herb), as in 07c
 cit_w <- cit_from(plot_species) %>%
   left_join(cit_from(filter(plot_species, herb)) %>%
               rename_with(~ paste0(.x, "_herb"), -sample), by = "sample") %>%
@@ -262,7 +262,7 @@ save(cit_w, niches_w, plot_species, not_monitored, not_surveyed,
 ####################################################################################
 ################   3. Bootstrapped floristic temperature (De Frenne 2013)  ##########
 ####################################################################################
-# As in 07, but cells are drawn with probability proportional to suitability.
+# As in 07c, but cells are drawn with probability proportional to suitability.
 # BIO5 and BIO6 stay paired (one cell per species and draw).
 sample_dir <- file.path(out_dir, "samples_weighted")
 n_boot <- 500

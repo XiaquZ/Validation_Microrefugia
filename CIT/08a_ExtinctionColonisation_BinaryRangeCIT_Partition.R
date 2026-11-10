@@ -14,10 +14,10 @@ library(lme4)
 #     CIT_e - CIT_b = sum_i  w_i (T_i - CIT_b) (o_ie - o_ib) / sum_i w_i o_ie
 #
 #   (because sum_i w_i (T_i - CIT_b) o_ib = 0 by definition of CIT_b), with
-#     T_i  = species thermal niche value (niche median, as in script 07)
+#     T_i  = species thermal niche value (niche median, as in script 07c)
 #     o_i  = presence (1/0); at plot level o_ie - o_ib is -1 (lost), +1 (gained)
 #            or 0 (persisting), so persisting species do not contribute
-#     w_i  = 1 (unweighted) or 1 / niche width (as the main CIT of script 07)
+#     w_i  = 1 (unweighted) or 1 / niche width (as the main CIT of script 07c)
 #   Components (deg C per decade), as in their Fig. 3a:
 #     ext      = lost species (o_ie - o_ib < 0);  col = gained species (> 0)
 #     ext_cold = lost cold-adapted (T_i < reference): always >= 0 (warming)
@@ -43,12 +43,12 @@ library(lme4)
 #                     the sub-components are no longer fixed.
 #
 #   Presence-absence only, as in Borderieux et al.; cover is not used. Species set
-#   and interval per plot are those of script 07 part 4 (species monitored in both
+#   and interval per plot are those of script 07c part 4 (species monitored in both
 #   surveys, longest interval >= min_years with >= min_species species), so the
 #   total equals dCIT_*_dec of cit_change (checked below).
 ####################################################################################
 
-# Outputs of script 07 (parts 2 and 4)
+# Outputs of script 07c (parts 2 and 4)
 load("I:/DATA/output/CIT/CIT_SDMniche_BIO5_BIO6.RData")             # plot_species, not_monitored
 load("I:/DATA/output/CIT/CIT_change_boot1000_SDMniche_BIO5_BIO6.RData") # cit_change
 
@@ -63,7 +63,7 @@ nm <- distinct(not_monitored, sample, species_key)
 pres <- distinct(plot_species, sample, species_key)
 chosen <- dplyr::select(cit_change, plotID, sample_b, sample_e, n_years)
 
-# Present in a survey and monitored in the other survey (as in script 07 part 4)
+# Present in a survey and monitored in the other survey (as in script 07c part 4)
 occ <- full_join(
   chosen %>%
     inner_join(pres, by = c("sample_b" = "sample")) %>%
@@ -77,7 +77,7 @@ occ <- full_join(
 ) %>%
   mutate(o_b = coalesce(o_b, 0), o_e = coalesce(o_e, 0), dataset = dataset_of(plotID))
 
-# One niche per species (niche median and width, as in script 07)
+# One niche per species (niche median and width, as in script 07c)
 niche_sp <- plot_species %>%
   distinct(species_key, value_BIO5, value_BIO6, width_BIO5, width_BIO6)
 
@@ -138,7 +138,7 @@ comp_cols <- c("dCIT", "ext", "col", "ext_cold", "ext_warm", "col_cold", "col_wa
 
 ext_col <- partition(to_long(inner_join(occ, niche_sp, by = "species_key")))
 
-# Check: the total equals the delta CIT of script 07 part 4 (to rounding)
+# Check: the total equals the delta CIT of script 07c part 4 (to rounding)
 ext_col %>%
   filter(ref == "plot") %>%
   left_join(dplyr::select(cit_change, plotID, dCIT_BIO5_dec, dCIT_BIO6_dec,

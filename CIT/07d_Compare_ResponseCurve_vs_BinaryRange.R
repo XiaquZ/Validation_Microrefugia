@@ -4,28 +4,28 @@ library(ggplot2)
 
 ####################################################################################
 #   Compare species thermal niches (BIO5, BIO6) from
-#     - 08 (main): realised response curve from raw maxnet output at the
+#     - 07 (main): realised response curve from raw maxnet output at the
 #       thickened background ("_RawBG" outputs)
-#     - 07: microclimate sampled inside the binary (p10) SDM range
-#   1. Curves per species: 07 = density of the sampled temperatures (same kernel
-#      SD as in 08), 08 = relative occurrence rate; both rescaled to max = 1.
-#   2. Niche statistics (Q05, median, mean, optimum, Q95, width): 07 vs 08 with
+#     - 07c: microclimate sampled inside the binary (p10) SDM range
+#   1. Curves per species: 07c = density of the sampled temperatures (same kernel
+#      SD as in 07), 07 = relative occurrence rate; both rescaled to max = 1.
+#   2. Niche statistics (Q05, median, mean, optimum, Q95, width): 07c vs 07 with
 #      1:1 line, plus correlation and mean difference per statistic.
-#   The two curves answer different questions: 07 is the temperature distribution
-#   of the range area, so temperatures that cover much land weigh more; 08 is the
+#   The two curves answer different questions: 07c is the temperature distribution
+#   of the range area, so temperatures that cover much land weigh more; 07 is the
 #   occurrence rate relative to the background, so that availability is divided
 #   out. Some shift between them is expected.
 #   Reads existing outputs only; plots go to the screen unless pdf_file is set.
 ####################################################################################
 
 # ---- Paths (adjust) ----
-dir_08    <- "I:/DATA/SDM_current/ThermalNiche/"  # outputs of 08
-dir_07    <- "I:/DATA/SDM_current/ThermalNiche_07/" # outputs of 07 (incl. samples/), copied from N:
-suffix_08 <- "_RawBG_TEST"                          # "_RawBG" after the full 08 run
+dir_08    <- "N:/SDMs/SDMs_current/ThermalNiche_RawResponseCurve/" # outputs of 07
+dir_07    <- "I:/DATA/SDM_current/ThermalNiche_07/" # outputs of 07c (incl. samples/), copied from N:
+suffix_08 <- "_RawBG"                               # "_RawBG_TEST" for an 07 test run
 fig_dir   <- file.path(dir_08, "Figures_Compare_07_08") # PNG output; NULL = screen only
-bw        <- 0.5  # kernel SD (°C), as in 08
+bw        <- 0.5  # kernel SD (°C), as in 07
 sp_page   <- 4    # species per figure in the curve plots
-cols      <- c("07 binary range" = "#E07B39", "08 response curve" = "#2C7BB6")
+cols      <- c("07c binary range" = "#E07B39", "07 response curve" = "#2C7BB6")
 
 norm_name <- function(x) tolower(trimws(gsub("[_ ]+", " ", x)))
 
@@ -38,13 +38,13 @@ keys_08 <- unique(norm_name(niche_08$species))
 keys_07 <- unique(norm_name(niche_07$species))
 keys <- intersect(keys_08, keys_07)
 cat(length(keys), "species in both;",
-    length(setdiff(keys_08, keys)), "only in 08;",
-    length(setdiff(keys_07, keys)), "only in 07\n")
+    length(setdiff(keys_08, keys)), "only in 07;",
+    length(setdiff(keys_07, keys)), "only in 07c\n")
 
 ####################################################################################
 ############################   1. Curves per species  ##############################
 ####################################################################################
-# 07 curve: kernel density of the range samples on the 08 grid, max = 1
+# 07c curve: kernel density of the range samples on the 07 grid, max = 1
 sample_files <- list.files(file.path(dir_07, "samples"), pattern = "\\.rds$", full.names = TRUE)
 sample_files <- sample_files[norm_name(tools::file_path_sans_ext(basename(sample_files))) %in% keys]
 
@@ -55,14 +55,14 @@ curves_07 <- do.call(rbind, lapply(sample_files, function(f) {
     g <- curves_08 %>% filter(norm_name(species) == key, variable == v)
     d <- density(s[[v]], bw = bw, from = min(g$x), to = max(g$x), n = nrow(g))
     data.frame(species_key = key, variable = v, x = d$x,
-               value = d$y / max(d$y), method = "07 binary range")
+               value = d$y / max(d$y), method = "07c binary range")
   }))
 }))
 
 curves_cmp <- curves_08 %>%
   mutate(species_key = norm_name(species)) %>%
   filter(species_key %in% keys, !is.na(rate)) %>%
-  transmute(species_key, variable, x, value = rate, method = "08 response curve") %>%
+  transmute(species_key, variable, x, value = rate, method = "07 response curve") %>%
   bind_rows(curves_07)
 
 if (!is.null(fig_dir)) dir.create(fig_dir, recursive = TRUE, showWarnings = FALSE)
@@ -73,14 +73,14 @@ save_fig <- function(p, file, width, height) {
   if (!is.null(fig_dir)) ggsave(file.path(fig_dir, file), p, width = width, height = height, dpi = 300)
 }
 
-# Species names as in 08 (capitalised) for the panel labels
+# Species names as in 07 (capitalised) for the panel labels
 # (genus and epithet on two lines to keep the strips narrow)
 sp_label <- setNames(sub(" ", "\n", unique(niche_08$species)), norm_name(unique(niche_08$species)))
 
 # Median of each method (the species value used for CIT) as dashed lines
 medians <- bind_rows(
-  niche_07 %>% transmute(species_key = norm_name(species), variable, median, method = "07 binary range"),
-  niche_08 %>% transmute(species_key = norm_name(species), variable, median, method = "08 response curve")
+  niche_07 %>% transmute(species_key = norm_name(species), variable, median, method = "07c binary range"),
+  niche_08 %>% transmute(species_key = norm_name(species), variable, median, method = "07 response curve")
 ) %>%
   filter(species_key %in% keys)
 
@@ -120,7 +120,7 @@ stats_cmp <- inner_join(
 ) %>%
   mutate(stat = factor(stat, levels = stat_names))
 
-# Correlation and mean difference (08 - 07) per statistic
+# Correlation and mean difference (07 - 07c) per statistic
 stats_cmp %>%
   group_by(variable, stat) %>%
   summarise(
@@ -132,16 +132,16 @@ stats_cmp %>%
   ) %>%
   print(n = Inf)
 
-# Scatter with 1:1 line; optimum at the edge of the 08 curve marked
+# Scatter with 1:1 line; optimum at the edge of the 07 curve marked
 for (v in c("BIO5", "BIO6")) {
   fig <- ggplot(filter(stats_cmp, variable == v), aes(v07, v08, colour = edge_opt)) +
     geom_abline(slope = 1, intercept = 0, linetype = 2, colour = "grey50") +
     geom_point(alpha = 0.6, size = 1.5) +
     facet_wrap(~stat, scales = "free") +
     scale_colour_manual(values = c(`FALSE` = "black", `TRUE` = "red"),
-                        name = "08 optimum at curve edge") +
-    labs(x = paste0("07 binary range: ", v, " (°C)"),
-         y = paste0("08 response curve: ", v, " (°C)"), title = v) +
+                        name = "07 optimum at curve edge") +
+    labs(x = paste0("07c binary range: ", v, " (°C)"),
+         y = paste0("07 response curve: ", v, " (°C)"), title = v) +
     theme_bw() +
     theme(legend.position = "bottom", panel.grid.minor = element_blank())
   save_fig(fig, paste0("Compare_stats_07_08_", v, ".png"), width = 9, height = 6.5)

@@ -8,12 +8,12 @@ library(ggplot2)
 #   SENSITIVITY CHECK: species thermal niches (BIO5, BIO6) from partial-dependence
 #   curves of the SDMs, and community-inferred temperature (CIT).
 #
-#   The main analysis is 08_SpeciesThermalNiche_ResponseCurve_CIT.R (realised
+#   The main analysis is 07_SpeciesThermalNiche_ResponseCurve_CIT.R (realised
 #   curve from raw maxnet output at the thickened background). This script keeps
 #   the partial-dependence version for comparison; its outputs have the same
-#   names as in 08 without the "_RawBG" tag.
+#   names as in 07 without the "_RawBG" tag.
 #   Note: here only the first model with minimum delta AICc is used (no
-#   averaging of ties as in 08).
+#   averaging of ties as in 07).
 #
 #   Niche from the fitted model:
 #     - Model: the ENMeval maxnet model with the lowest delta AICc per species.
@@ -26,7 +26,7 @@ library(ggplot2)
 #       for comparison.
 #     - Niche statistics: the curve is normalised to a density over the grid ->
 #       Q05, median, mean, Q95, width; optimum = temperature of max suitability.
-#   The output table has the same columns as in script 07, so the CIT step is the
+#   The output table has the same columns as in script 07c, so the CIT step is the
 #   same.
 ####################################################################################
 
@@ -196,7 +196,7 @@ niche_value <- "mean"
 
 norm_name <- function(x) tolower(trimws(gsub("[_ ]+", " ", x)))
 
-# forestREplot name -> SDM name, as in 07 (from 06.1_SpeciesNameMatch_SDM_forestREplot.R)
+# forestREplot name -> SDM name, as in 07c (from 06.1_SpeciesNameMatch_SDM_forestREplot.R)
 sp_match <- read.csv("I:/DATA/output/CIT/SpeciesMatch_SDM_forestREplot.csv")
 sp_match <- sp_match[sp_match$used_in_cit & sp_match$match_type != "exact", ]
 syn_fr2sdm <- setNames(sp_match$sdm_species, sp_match$fr_species)
@@ -207,7 +207,7 @@ niche_wide <- niches_rc %>%
   dplyr::select(species_key, variable, value = all_of(niche_value), width) %>%
   pivot_wider(names_from = variable, values_from = c(value, width))
 
-# Vegetation data, layers and 9999 values handled as in 07: herb (H, SH) and
+# Vegetation data, layers and 9999 values handled as in 07c: herb (H, SH) and
 # shrub (S) layer; 9999 = not surveyed / not monitored -> no presence, kept in
 # not_monitored for CIT changes between surveys (no pseudo-turnover)
 # Duplicated datasets (same plots in two versions), keep one of each:
@@ -264,10 +264,10 @@ cit_from <- function(d) {
     )
 }
 
-# Same filter as script 07, so the two CITs cover the same plots
+# Same filter as script 07c, so the two CITs cover the same plots
 min_species <- 3
 
-# Herb + shrub layer; herb layer only as sensitivity check (*_herb), as in 07
+# Herb + shrub layer; herb layer only as sensitivity check (*_herb), as in 07c
 cit_rc <- cit_from(plot_species) %>%
   left_join(cit_from(filter(plot_species, herb)) %>%
               rename_with(~ paste0(.x, "_herb"), -sample), by = "sample") %>%
@@ -294,10 +294,10 @@ save(cit_rc, niches_rc, plot_species, not_monitored, not_surveyed,
 ####################################################################################
 ################   3. Bootstrapped floristic temperature (De Frenne 2013)  ##########
 ####################################################################################
-# As in script 07, but each species' temperature draw comes from its response
+# As in script 07c, but each species' temperature draw comes from its response
 # curve (grid values drawn with probability proportional to suitability), which
 # is closer to De Frenne et al. (2013) who also used response curves.
-# Note: BIO5 and BIO6 are drawn independently here (no paired locations as in 07).
+# Note: BIO5 and BIO6 are drawn independently here (no paired locations as in 07c).
 n_boot <- 500
 
 set.seed(16)
@@ -347,7 +347,7 @@ ft_summary_rc <- ft_boot_rc %>%
 save(ft_boot_rc, ft_summary_rc, file = "I:/DATA/output/CIT/FloristicTemp_boot_SDMresponse_BIO5_BIO6.RData")
 
 ####################################################################################
-#################   4. Compare with the range-sampling CIT (script 07)  ############
+#################   4. Compare with the range-sampling CIT (script 07c)  ############
 ####################################################################################
 load("I:/DATA/output/CIT/CIT_SDMniche_BIO5_BIO6.RData") # cit
 cmp <- inner_join(cit, cit_rc, by = c("sample", "plotID", "surveyTyp"), suffix = c("_range", "_curve"))

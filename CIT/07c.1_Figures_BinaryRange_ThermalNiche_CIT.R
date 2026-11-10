@@ -4,7 +4,7 @@ library(ggplot2)
 library(patchwork)
 
 ####################################################################################
-#   Figures for parts 1-4 of 07_SpeciesThermalNiche_BinaryRange_CIT.R:
+#   Figures for parts 1-4 of 07c_SpeciesThermalNiche_BinaryRange_CIT.R:
 #   species thermal niches (part 1), CIT (part 2), the bootstrapped floristic
 #   temperature FT / LT / RT (part 3, De Frenne et al. 2013) and its change per
 #   decade (part 4, section 8).

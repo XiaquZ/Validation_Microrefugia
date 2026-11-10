@@ -153,9 +153,9 @@ if (test_run) {
 
 # ---- Parallel runs: split the species over several R processes ----
 # From a terminal, one process per chunk (here 3):
-#   Rscript 07_SpeciesThermalNiche_BinaryRange_CIT.R 1 3 > log_chunk1.txt 2>&1
-#   Rscript 07_SpeciesThermalNiche_BinaryRange_CIT.R 2 3 > log_chunk2.txt 2>&1
-#   Rscript 07_SpeciesThermalNiche_BinaryRange_CIT.R 3 3 > log_chunk3.txt 2>&1
+#   Rscript 07c_SpeciesThermalNiche_BinaryRange_CIT.R 1 3 > log_chunk1.txt 2>&1
+#   Rscript 07c_SpeciesThermalNiche_BinaryRange_CIT.R 2 3 > log_chunk2.txt 2>&1
+#   Rscript 07c_SpeciesThermalNiche_BinaryRange_CIT.R 3 3 > log_chunk3.txt 2>&1
 # Each process only writes samples/*.rds and stops after the sampling. Afterwards,
 # run the script once without arguments: all samples are found (resume), so it
 # only computes the statistics, writes the full CSV and continues with parts 2-3.
