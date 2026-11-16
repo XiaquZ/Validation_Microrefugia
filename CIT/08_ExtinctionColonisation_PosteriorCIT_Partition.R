@@ -7,7 +7,8 @@ library(lme4)
 #   cold- and warm-adapted species, for the posterior (product-of-curves) CIT of
 #   script 07. Same question, plots, species sets, null model and tests as
 #   script 08a (Borderieux et al. 2024, Nat. Ecol. Evol.), which does this for the
-#   one-value-per-species CIT of script 07c.
+#   one-value-per-species CIT (median of the response curve, script 07) as a
+#   sensitivity check; no binary range maps since 2026-11-16.
 #
 #   Why not equation 1 of Borderieux et al.: it is exact for a weighted mean of
 #   species values. The posterior CIT is the mean of
@@ -113,7 +114,7 @@ library(lme4)
 #   survey are dropped. Herb + shrub layer (H, SH, S), as the main CIT of 07.
 ####################################################################################
 
-method_tag <- "_RawBG"
+method_tag <- "_RawBG_Product" # output tag of script 07 (main: product of curves)
 
 # Script 07 section 2: plot_species, not_monitored, niches_rc, k_main, log_curves, t_grid
 load(paste0("I:/DATA/output/CIT/CIT_SDMresponse_BIO5_BIO6", method_tag, ".RData"))

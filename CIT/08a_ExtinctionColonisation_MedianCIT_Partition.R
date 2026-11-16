@@ -7,6 +7,13 @@ library(lme4)
 #   cold- and warm-adapted species (Borderieux et al. 2024, Nat. Ecol. Evol.,
 #   equation 1), applied to the forestREplot resurveys.
 #
+#   SENSITIVITY CHECK of script 08 (main: CIT from the full response curves,
+#   Shapley partition). Here every species is reduced to ONE value, the median
+#   of its SDM response curve (script 07, section 1), so the CIT is a (weighted)
+#   mean and equation 1 applies exactly. No binary range maps are used: until
+#   2026-11-16 this script took the niche values of script 07c (binary-range
+#   sampling); it now takes those of script 07.
+#
 #   Borderieux et al. pooled pseudo-paired NFI plots per ecoregion. Equation 1 is
 #   an exact decomposition of the change of a (weighted) mean, so it holds for a
 #   single resurveyed plot as well. For one plot with baseline b and resurvey e:
@@ -14,10 +21,12 @@ library(lme4)
 #     CIT_e - CIT_b = sum_i  w_i (T_i - CIT_b) (o_ie - o_ib) / sum_i w_i o_ie
 #
 #   (because sum_i w_i (T_i - CIT_b) o_ib = 0 by definition of CIT_b), with
-#     T_i  = species thermal niche value (niche median, as in script 07c)
+#     T_i  = species thermal niche value: median of the response curve (column
+#            median of niches_rc, script 07; value_BIO5 / value_BIO6 in plot_species)
 #     o_i  = presence (1/0); at plot level o_ie - o_ib is -1 (lost), +1 (gained)
 #            or 0 (persisting), so persisting species do not contribute
-#     w_i  = 1 (unweighted) or 1 / niche width (as the main CIT of script 07c)
+#     w_i  = 1 (unweighted) or 1 / niche width (width = Q95 - Q05 of the response
+#            curve, script 07; as CIT_*_med and CIT_*_w of script 07)
 #   Components (deg C per decade), as in their Fig. 3a:
 #     ext      = lost species (o_ie - o_ib < 0);  col = gained species (> 0)
 #     ext_cold = lost cold-adapted (T_i < reference): always >= 0 (warming)
@@ -42,15 +51,25 @@ library(lme4)
 #                     dataset and still contribute to warming, so the signs of
 #                     the sub-components are no longer fixed.
 #
-#   Presence-absence only, as in Borderieux et al.; cover is not used. Species set
-#   and interval per plot are those of script 07c part 4 (species monitored in both
-#   surveys, longest interval >= min_years with >= min_species species), so the
-#   total equals dCIT_*_dec of cit_change (checked below).
+#   Presence-absence only, as in Borderieux et al.; cover is not used. Plots,
+#   species set and interval per plot are those of script 08 (the interval chosen
+#   in script 07c part 4: longest interval >= min_years with >= min_species
+#   species; species present in one survey and monitored in the other). Only the
+#   survey pair and its length are taken from 07c; they depend on the species
+#   lists and survey years, not on any niche value.
 ####################################################################################
 
-# Outputs of script 07c (parts 2 and 4)
-load("I:/DATA/output/CIT/CIT_SDMniche_BIO5_BIO6.RData")             # plot_species, not_monitored
-load("I:/DATA/output/CIT/CIT_change_boot1000_SDMniche_BIO5_BIO6.RData") # cit_change
+method_tag <- "_RawBG_Product" # as in script 08
+
+# Script 07 section 2: plot_species (response-curve median and width per
+# species), not_monitored
+load(paste0("I:/DATA/output/CIT/CIT_SDMresponse_BIO5_BIO6", method_tag, ".RData"))
+# Script 07c part 4: the chosen interval per plot (only plotID, sample_b,
+# sample_e and n_years are used)
+cit_change <- local({
+  load("I:/DATA/output/CIT/CIT_change_boot1000_SDMniche_BIO5_BIO6.RData")
+  dplyr::select(cit_change, plotID, sample_b, sample_e, n_years)
+})
 
 n_null <- 200 # permutations of the null model (Borderieux et al.: 200)
 
@@ -63,7 +82,7 @@ nm <- distinct(not_monitored, sample, species_key)
 pres <- distinct(plot_species, sample, species_key)
 chosen <- dplyr::select(cit_change, plotID, sample_b, sample_e, n_years)
 
-# Present in a survey and monitored in the other survey (as in script 07c part 4)
+# Present in a survey and monitored in the other survey (as in script 08)
 occ <- full_join(
   chosen %>%
     inner_join(pres, by = c("sample_b" = "sample")) %>%
@@ -77,7 +96,7 @@ occ <- full_join(
 ) %>%
   mutate(o_b = coalesce(o_b, 0), o_e = coalesce(o_e, 0), dataset = dataset_of(plotID))
 
-# One niche per species (niche median and width, as in script 07c)
+# One niche per species (median and width of the response curve, script 07)
 niche_sp <- plot_species %>%
   distinct(species_key, value_BIO5, value_BIO6, width_BIO5, width_BIO6)
 
@@ -138,19 +157,19 @@ comp_cols <- c("dCIT", "ext", "col", "ext_cold", "ext_warm", "col_cold", "col_wa
 
 ext_col <- partition(to_long(inner_join(occ, niche_sp, by = "species_key")))
 
-# Check: the total equals the delta CIT of script 07c part 4 (to rounding)
+# Check: the sum of the components equals the CIT change computed directly as
+# (CIT_e - CIT_b) / decades from the same species lists. max_abs_diff (deg C per
+# decade, largest difference over plots) should be 0 up to rounding (< 1e-10).
+dcit_direct <- to_long(inner_join(occ, niche_sp, by = "species_key")) %>%
+  group_by(plotID, variable, weighting) %>%
+  summarise(dCIT_direct = (sum(w * T * o_e) / sum(w * o_e) -
+                             sum(w * T * o_b) / sum(w * o_b)) / (first(n_years) / 10),
+            .groups = "drop")
 ext_col %>%
   filter(ref == "plot") %>%
-  left_join(dplyr::select(cit_change, plotID, dCIT_BIO5_dec, dCIT_BIO6_dec,
-                          dCIT_BIO5_w_dec, dCIT_BIO6_w_dec), by = "plotID") %>%
-  mutate(dCIT_07 = case_when(
-    variable == "BIO5" & weighting == "unweighted" ~ dCIT_BIO5_dec,
-    variable == "BIO6" & weighting == "unweighted" ~ dCIT_BIO6_dec,
-    variable == "BIO5" ~ dCIT_BIO5_w_dec,
-    TRUE ~ dCIT_BIO6_w_dec
-  )) %>%
+  left_join(dcit_direct, by = c("plotID", "variable", "weighting")) %>%
   group_by(variable, weighting) %>%
-  summarise(n_plots = n(), max_abs_diff = max(abs(dCIT - dCIT_07)), .groups = "drop")
+  summarise(n_plots = n(), max_abs_diff = max(abs(dCIT - dCIT_direct)), .groups = "drop")
 
 # Species turnover per plot (the same for both variables and weightings)
 ext_col %>%
@@ -241,4 +260,5 @@ test_dataset %>% filter(weighting == "w", ref == "plot") %>% print(n = Inf)
 test_plot %>% filter(weighting == "w", ref == "plot") %>% print(n = Inf)
 
 save(ext_col, null_runs, obs_null, test_dataset, test_plot,
-     file = "I:/DATA/output/CIT/ExtCol_partition_SDMniche_BIO5_BIO6.RData")
+     file = paste0("I:/DATA/output/CIT/ExtCol_partition_MedianCIT_SDMresponse_BIO5_BIO6",
+                   method_tag, ".RData"))

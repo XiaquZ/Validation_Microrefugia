@@ -25,11 +25,15 @@ library(ggplot2)
 #     - Niche statistics: the realised curve is normalised to a density over the
 #       grid -> Q05, median, mean, Q95, width; optimum = temperature of max rate.
 #   The niche table has the same columns as in script 07c.
-#     - CIT (section 2): from the full curves, not one value per species. Each
-#       plot-survey gets a posterior over temperature from the product of the
-#       curves of its species (pdf method: Kühl et al. 2002; Chevalier et al.
-#       2014), tempered for non-independent species; CIT = posterior mean. The
-#       median-based CIT of script 07c is kept as a sensitivity check (*_med).
+#     - CIT (section 2): from the full curves, not one value per species. The
+#       curves of the species present in a plot-survey are multiplied (pdf
+#       method: Kühl et al. 2002; Chevalier et al. 2014) and the product is
+#       rescaled to sum to 1 over the temperature grid: the community curve.
+#       CIT = mean of the community curve. Each species curve is floored at
+#       rate_floor (0.01) first. No root and no fitted parameter.
+#       Sensitivity checks: geometric mean of the curves (*_geo), product
+#       tempered by k = 5 (*_k5), one value per species (*_med, *_w, *_mean,
+#       *_opt), and no floor (script 07f).
 ####################################################################################
 
 # ---- Paths (adjust) ----
@@ -38,7 +42,11 @@ mdl_pattern <- "_ENMeval_swd\\.RData$"
 out_dir     <- "N:/SDMs/SDMs_current/ThermalNiche_RawResponseCurve/"
 # Added to every output name; the same names without the tag are the
 # partial-dependence results of script 07a
-method_tag  <- "_RawBG"
+method_tag  <- "_RawBG_Product"
+# After saving the common curves/CIT inputs, script 07f compares the main CIT
+# (product, floor) with: product without floor, k = 5, and the geometric mean.
+run_method_comparison <- TRUE
+comparison_script <- "I:/GitHub/Validation_Microrefugia/CIT/07f_Compare_CIT_Methods.R"
 vars <- c(
   BIO5 = "Micro_BIO5_EU_CHELSAbased_2000.2020",
   BIO6 = "Micro_BIO6_EU_CHELSAbased_2000.2020"
@@ -51,40 +59,45 @@ edge_tol  <- 1   # optimum within this distance (°C) of a curve end -> edge_opt
 ####################################################################################
 #####################   1. Response curves and thermal niche  ######################
 ####################################################################################
-# Raw output of the selected model(s) at the background points: how much more
-# (or less) often the species occurs at each point than at an average background
-# point, given all its predictors. Each model is scaled to sum to 1 (as MaxEnt
-# raw output), so tied models can be averaged; subtracting max(lp) avoids
-# overflow in exp().
+# Log raw output, normalised separately over the training background for each
+# tied model. Log-sum-exp avoids losing small predictions before smoothing.
+log_sum_exp <- function(z) {
+  m <- max(z)
+  if (!is.finite(m)) stop("Non-finite log predictions")
+  m + log(sum(exp(z - m)))
+}
 raw_bg <- function(mdls, env_bg) {
-  raw <- lapply(mdls, function(m) {
+  lr <- vapply(mdls, function(m) {
     lp <- as.numeric(predict(m, env_bg, type = "link", clamp = FALSE))
-    r <- exp(lp - max(lp))
-    r / sum(r)
-  })
-  Reduce(`+`, raw) / length(raw)
+    if (any(!is.finite(lp))) stop("Non-finite model predictions")
+    lp - log_sum_exp(lp)
+  }, numeric(nrow(env_bg)))
+  apply(lr, 1, log_sum_exp) - log(length(mdls))
 }
 
-# Realised curve: kernel (Nadaraya-Watson) mean of raw output at each grid value.
-#   - Why a mean over background points: points with temperature near T carry
-#     their real values of the other predictors, so their mean raw output equals
-#     (share of occurrences at T) / (share of background at T), i.e. the relative
-#     occurrence rate along temperature alone, without fixing other predictors.
-#   - Nadaraya-Watson: weighted mean, weights from a Gaussian kernel (SD = bw)
-#     on the distance to T, so closer points count more; a smooth version of
-#     averaging within temperature bins, without bin edges.
-#   - eff_n = Kish's effective number of background points behind that value,
-#     (sum w)^2 / sum w^2: weighted points count only partly (e.g. weights 1,
-#     0.61, 0.14 -> eff_n 2.2). Values with eff_n < min_eff_n (curve ends, few
-#     background points) are set to NA instead of trusting a noisy mean.
-resp_realised <- function(t_bg, raw, x) {
-  K <- outer(x, t_bg, function(g, ti) dnorm(ti, mean = g, sd = bw))
-  sum_k <- rowSums(K)
-  r <- as.numeric(K %*% raw) / sum_k
-  eff_n <- sum_k^2 / rowSums(K^2)
-  ok <- sum_k > 0 & eff_n >= min_eff_n
-  r[is.na(ok) | !ok] <- NA
-  data.frame(rate = r / max(r, na.rm = TRUE), eff_n = eff_n)
+# Kernel mean of raw predictions, evaluated entirely on the log scale.
+# eff_n measures kernel-weight support; prediction_eff_n and max_contribution
+# diagnose concentration of predicted contributions, NOT estimation uncertainty.
+resp_realised <- function(t_bg, log_raw, x) {
+  if (any(!is.finite(t_bg))) stop("Non-finite background temperatures")
+  ans <- t(vapply(x, function(g) {
+    lk <- dnorm(t_bg, mean = g, sd = bw, log = TRUE)
+    lk <- lk - max(lk)
+    w <- exp(lk)
+    lc <- lk + log_raw
+    lsum <- log_sum_exp(lc)
+    a <- exp(lc - lsum)
+    c(log_rate = lsum - log(sum(w)),
+      eff_n = sum(w)^2 / sum(w^2),
+      prediction_eff_n = 1 / sum(a^2), max_contribution = max(a))
+  }, numeric(4)))
+  supported <- ans[, "eff_n"] >= min_eff_n
+  if (sum(supported) < 2) stop("Fewer than two supported curve values")
+  lr <- ans[, "log_rate"] - max(ans[supported, "log_rate"])
+  lr[!supported] <- NA_real_
+  data.frame(rate = exp(lr), log_rate = lr, supported = supported,
+             eff_n = ans[, "eff_n"], prediction_eff_n = ans[, "prediction_eff_n"],
+             max_contribution = ans[, "max_contribution"])
 }
 
 # Niche statistics from a curve treated as a density over the grid
@@ -142,7 +155,7 @@ niche_one_species <- function(mdl_file, vars, n_grid) {
 
     curves[[v]] <- data.frame(
       species = species_name, variable = v, x = x,
-      rate = rc$rate, eff_n = rc$eff_n
+      rc
     )
     stats[[v]] <- data.frame(
       species = species_name,
@@ -161,6 +174,7 @@ niche_one_species <- function(mdl_file, vars, n_grid) {
 }
 
 mdl_files <- list.files(mdl_dir, pattern = mdl_pattern, full.names = TRUE)
+if (!length(mdl_files)) stop('No model files found: ', mdl_dir)
 
 # ---- Test run on a few species first ----
 # TRUE: run only the species in test_species (or the first n_test files if
@@ -194,6 +208,7 @@ res_all <- lapply(mdl_files, function(f) {
 failed <- basename(mdl_files)[vapply(res_all, is.null, logical(1))]
 if (length(failed) > 0) message("Failed species: ", paste(failed, collapse = ", "))
 res_all <- Filter(Negate(is.null), res_all)
+if (!length(res_all)) stop('No species produced usable curves')
 niches_rc <- do.call(rbind, lapply(res_all, `[[`, "stats"))
 curves_rc <- do.call(rbind, lapply(res_all, `[[`, "curves"))
 rownames(niches_rc) <- NULL
@@ -247,8 +262,8 @@ if (test_run) {
 #####################   1.1 Check the saved response curves  #######################
 ####################################################################################
 # Reads the saved outputs of section 1, so it can run without re-running it
-niches_chk <- read.csv(file.path(out_dir, paste0("Species_ThermalNiche_ResponseCurve_BIO5_BIO6", method_tag, ".csv")))
-curves_chk <- readRDS(file.path(out_dir, paste0("Species_ResponseCurves_BIO5_BIO6", method_tag, ".rds")))
+niches_chk <- read.csv(file.path(out_dir, paste0("Species_ThermalNiche_ResponseCurve_BIO5_BIO6", method_tag, suffix, ".csv")))
+curves_chk <- readRDS(file.path(out_dir, paste0("Species_ResponseCurves_BIO5_BIO6", method_tag, suffix, ".rds")))
 
 # ---- Completeness: every model file has a species with both variables ----
 sp_models <- sub(mdl_pattern, "", list.files(mdl_dir, pattern = mdl_pattern))
@@ -395,54 +410,48 @@ plot_curves(sample(unique(flagged$species), min(4, n_distinct(flagged$species)))
 ####################################################################################
 ########################   2. Community-inferred temperature  ######################
 ####################################################################################
-niches_rc <- read.csv(file.path(out_dir, paste0("Species_ThermalNiche_ResponseCurve_BIO5_BIO6", method_tag, ".csv")))
-curves_rc <- readRDS(file.path(out_dir, paste0("Species_ResponseCurves_BIO5_BIO6", method_tag, ".rds")))
+if (test_run) stop("Test curves saved; set test_run=FALSE and rebuild all species before section 2")
+niches_rc <- read.csv(file.path(out_dir, paste0("Species_ThermalNiche_ResponseCurve_BIO5_BIO6", method_tag, suffix, ".csv")))
+curves_rc <- readRDS(file.path(out_dir, paste0("Species_ResponseCurves_BIO5_BIO6", method_tag, suffix, ".rds")))
 
-# CIT from the full response curves (pdf method; Kühl et al. 2002, Quat. Res.
-# 58: 381-392; Chevalier et al. 2014, Clim. Past 10: 2081-2098).
-#   - Each realised curve r_i(T) estimates f_occ(T) / f_bg(T), i.e. how much
-#     more likely T is where species i occurs. With the species of a plot as
-#     independent evidence and a flat prior over T:
-#       p(T | species present) ∝ prod_i r_i(T)
-#     CIT = posterior mean; also SD, 90% interval (lo, hi) and mode.
-#   - Unlike averaging one value per species (or averaging the curves, whose
-#     mean is again the mean of the species means), the product uses the whole
-#     curve shape: narrow curves constrain T more than broad ones (this replaces
-#     the 1/width weighting), and monotonic curves (edge_opt) count as they are,
-#     without a fake optimum.
-#   - Tempering: species of a plot are not independent (shared soil, light,
-#     history, predictors), so the plain product is too peaked. The log-sum is
-#     multiplied by k / n (n = species in the plot): k = effective number of
-#     independent species; k = 1 is the geometric mean of the curves, k = Inf
-#     (capped at n) the plain product. The mode does not depend on k, the mean
-#     only a little; mainly the interval width changes.
-#   - k is chosen from the coverage check below: share of plot-surveys whose
-#     microclimate temperature (BIO5 / BIO6 maps at the plot) lies inside the
-#     90% interval, which should be close to 90%.
-# Common grid: curves are on species-specific grids (varmin-varmax of each
-# model), so they are interpolated to one shared temperature grid before they
-# are multiplied.
-#   - Outside a species' supported range (grid end or eff_n < min_eff_n) its
-#     curve is held at its last supported value (approx rule = 2): no new
-#     information beyond the background data.
-#   - Floor at rate_floor (rates have max = 1), so one noisy tail near zero
-#     cannot rule out a temperature on its own.
-# Same filter as script 07c, so the two CITs cover the same plots
+# Main CIT: product of the full response curves of the species present (pdf
+# method, Kühl et al. 2002), rescaled to sum to 1 = community curve; CIT = its
+# mean. Narrow curves constrain temperature through their shape, so no
+# inverse-width weights are needed, and no parameter is fitted.
+#   - Why not the geometric mean (the n-th root of the product, k = 1): the
+#     community curve then stays as wide as a single species curve. In the run
+#     of 2026-11-05 (3,041 plots, BIO5) its 90% interval was 23 °C wide on a
+#     29 °C grid, so its mean was pulled towards the middle of the grid: the SD
+#     of the baseline CIT across plots was 1.5 °C (2.5 °C with the product) and
+#     the SD of the CIT change 0.36 °C per decade (0.73 with the product).
+#   - Why not a fitted k (k = 5 until 2026-11-16): an extra parameter, tuned on
+#     the same microclimate maps that were the SDM predictors. Its CIT change
+#     is almost that of the product (r = 0.98 across plots, both variables).
+#   - Floor (rate_floor): each curve (max = 1) is floored at 0.01 after
+#     interpolation to the common grid. In a product, one species with a rate
+#     near 0 would otherwise exclude a temperature whatever the other species
+#     say, and those tail values are the least reliable part of a curve (few
+#     background points, small predictions). The floor says: a species is
+#     never taken to be less than 100 times rarer than at its optimum.
+#     Script 07f repeats the CIT without the floor.
+# The SD and central interval describe the community curve; they are NOT
+# calibrated confidence / credible intervals (the species are not independent
+# evidence, so the product is too narrow).
+# Beyond the supported range a curve is held at its end value (boundary
+# "constant"); gaps inside the supported range are an error, never interpolated.
 min_species <- 3
-
-grid_step  <- 0.1  # °C
+grid_step <- 0.1
+cred <- 0.9
+boundary_method <- "constant"
+edge_zone <- 1 # degrees C from either common-grid boundary
 rate_floor <- 0.01
-cred       <- 0.9  # credible interval
-k_values   <- c(1, 2, 3, 5, 10, Inf)
-# k used for the main CIT per variable; NA = the k whose coverage is closest to
-# cred (set a number here to override)
-k_main     <- c(BIO5 = NA, BIO6 = NA)
 
-# Sensitivity checks with one value per species, as in script 07c: the median
-# (*_med; less pulled by curve tails cut off at min_eff_n than the mean, and
-# stable unlike the optimum), weighted by inverse niche width (*_w), the curve
-# mean (*_mean) and the optimum (*_opt).
-niche_value <- "median"
+# Community curve = exp((k / n) * sum of log curves), n = number of species:
+#   k = Inf (weight 1): product = MAIN
+#   k = 5: tempered product (sensitivity, *_k5); k = 1: geometric mean (*_geo)
+k_values <- c(1, 5, Inf)
+k_main <- c(BIO5 = Inf, BIO6 = Inf)
+niche_value <- "median" # summary-based sensitivity analyses only
 
 norm_name <- function(x) tolower(trimws(gsub("[_ ]+", " ", x)))
 
@@ -453,12 +462,12 @@ syn_fr2sdm <- setNames(sp_match$sdm_species, sp_match$fr_species)
 fr_to_sdm <- function(x) ifelse(x %in% names(syn_fr2sdm), unname(syn_fr2sdm[x]), x)
 
 # Optimum sensitivity check: species whose optimum lies at the edge of the curve
-# (edge_opt, curve still rising where the background data end) have no real
+# (edge_opt, curve still rising where the background data end) have no identified
 # optimum, only the cut-off temperature. They would pull the optimum CIT toward
 # that cut-off, so their optimum is set to NA and they are left out of *_opt
 # only (per variable: a species flagged for BIO5 still counts in CIT_BIO6_opt).
-# They stay in the main (median) CIT and the mean check, as their median and
-# mean are still meaningful.
+# They stay in full-curve CIT and the summary checks; supported-range median and
+# mean remain descriptive but depend on truncation.
 niche_wide <- niches_rc %>%
   mutate(species_key = norm_name(species),
          optimum = ifelse(edge_opt, NA, optimum)) %>%
@@ -507,33 +516,71 @@ plot_species <- veg %>%
   filter(abundance != 9999) %>%
   group_by(sample, species_name, species_key) %>%
   summarise(herb = any(layer %in% c("H", "SH")), .groups = "drop") %>%
-  inner_join(niche_wide, by = "species_key")
+  inner_join(niche_wide, by = "species_key") %>%
+  distinct(sample, species_key, .keep_all = TRUE)
 
-# ---- Posterior CIT from the response curves ----
+# ---- Inference-distribution CIT from the response curves ----
 # Common grid per variable over the supported range of all species
 t_grid <- lapply(c(BIO5 = "BIO5", BIO6 = "BIO6"), function(v) {
   r <- range(curves_rc$x[curves_rc$variable == v & !is.na(curves_rc$rate)])
   seq(floor(r[1]), ceiling(r[2]), by = grid_step)
 })
 
-# log r_i(T) on the common grid: species x grid matrix per variable.
-# A species with fewer than 2 supported grid values gets a flat curve (no information).
-log_curves <- lapply(names(t_grid), function(v) {
+# Preserve support separately from the values extended beyond the endpoints.
+prepare_curve <- function(s, grid, boundary = "constant") {
+  if (!identical(boundary, "constant")) stop("Unknown boundary method")
+  s <- s[order(s$x), ]
+  if (!"log_rate" %in% names(s))
+    stop("Re-run section 1: log_rate is required; old rounded rates are insufficient")
+  ok <- is.finite(s$log_rate)
+  j <- which(ok)
+  if (length(j) < 2) stop("Invalid curve: ", s$species[1], " / ", s$variable[1])
+  if (any(!ok[min(j):max(j)]))
+    stop("Internal unsupported gap: ", s$species[1], " / ", s$variable[1],
+         ". Inspect support before calculating CIT; no gap filling was applied.")
+  # Interpolate rates, not log rates, retaining the original interpolation
+  # convention. Log-sum-exp evaluates the linear mixture without underflow.
+  sx <- s$x[ok]; lr <- s$log_rate[ok]
+  out <- vapply(grid, function(g) {
+    if (g <= sx[1]) return(lr[1])
+    if (g >= tail(sx, 1)) return(tail(lr, 1))
+    j <- findInterval(g, sx)
+    f <- (g - sx[j]) / (sx[j + 1] - sx[j])
+    if (f == 0) return(lr[j])
+    log_sum_exp(c(log1p(-f) + lr[j], log(f) + lr[j + 1]))
+  }, numeric(1))
+  list(log_rate = out, supported = grid >= min(sx) & grid <= max(sx))
+}
+prepared_curves <- lapply(names(t_grid), function(v) {
   d <- curves_rc[curves_rc$variable == v, ]
-  m <- t(sapply(split(d, d$species), function(s) {
-    if (sum(!is.na(s$rate)) < 2) return(rep(0, length(t_grid[[v]])))
-    r <- approx(s$x, s$rate, xout = t_grid[[v]], rule = 2)$y
-    log(pmax(r, rate_floor))
-  }))
-  rownames(m) <- norm_name(rownames(m))
-  m
+  sp <- split(d, d$species)
+  keys <- norm_name(names(sp))
+  if (anyDuplicated(keys)) stop("Duplicated normalised species names: ", v)
+  out <- lapply(sp, prepare_curve, grid = t_grid[[v]], boundary = boundary_method)
+  L <- do.call(rbind, lapply(out, `[[`, "log_rate"))
+  U <- do.call(rbind, lapply(out, `[[`, "supported"))
+  rownames(L) <- rownames(U) <- keys
+  list(log_rate = L, supported = U)
 })
-names(log_curves) <- names(t_grid)
+names(prepared_curves) <- names(t_grid)
+# log_curves: floored, used for the CIT here and in script 08.
+# log_curves_nofloor: as interpolated, for the no-floor check of script 07f.
+log_curves_nofloor <- lapply(prepared_curves, `[[`, "log_rate")
+log_curves <- lapply(log_curves_nofloor, function(L) pmax(L, log(rate_floor)))
+stopifnot(identical(dimnames(log_curves$BIO5), dimnames(log_curves_nofloor$BIO5)))
+# Share of curve values (species x grid temperature) raised by the floor
+sapply(names(log_curves), function(v) mean(log_curves_nofloor[[v]] < log(rate_floor)))
+support_curves <- lapply(prepared_curves, `[[`, "supported")
 
-# Summary of the posterior exp(wt * S) on grid x (S = sum of log curves)
-post_summary <- function(S, x, wt) {
+community_distribution <- function(S, wt) {
+  if (!length(S) || any(!is.finite(S))) stop("Invalid community log response")
   p <- exp(wt * (S - max(S)))
-  p <- p / sum(p)
+  p / sum(p)
+}
+
+# Summary of the inference distribution exp(wt * S) on grid x (S = sum of log curves)
+post_summary <- function(S, x, wt) {
+  p <- community_distribution(S, wt)
   cdf <- cumsum(p)
   m <- sum(p * x)
   c(mean = m, sd = sqrt(sum(p * (x - m)^2)),
@@ -542,32 +589,47 @@ post_summary <- function(S, x, wt) {
     mode = x[which.max(S)])
 }
 
-# Long table: one row per plot-survey x variable x k
+# Match species independently for each BIO variable; never reuse row indices.
+# Missing/invalid curves are errors rather than uninformative flat species
+# that would still count in n (the k / n weight of the sensitivity checks).
 post_cit <- function(d) {
-  idx <- split(match(d$species_key, rownames(log_curves[[1]])), d$sample)
-  idx <- lapply(idx, function(i) i[!is.na(i)])
-  idx <- idx[lengths(idx) > 0]
-  keys <- expand.grid(k = k_values, variable = names(log_curves), stringsAsFactors = FALSE)
-  res <- lapply(idx, function(i) {
-    S <- lapply(log_curves, function(m) colSums(m[i, , drop = FALSE]))
-    n <- length(i)
-    t(mapply(function(v, k) post_summary(S[[v]], t_grid[[v]], min(k, n) / n),
-             keys$variable, keys$k))
-  })
-  data.frame(
-    sample = rep(names(idx), each = nrow(keys)),
-    variable = rep(keys$variable, length(idx)),
-    k = rep(keys$k, length(idx)),
-    n_species = rep(lengths(idx), each = nrow(keys)),
-    do.call(rbind, res),
-    row.names = NULL
-  )
+  idx <- split(d$species_key, d$sample)
+  bind_rows(lapply(names(idx), function(sample_id) {
+    keys <- unique(idx[[sample_id]])
+    bind_rows(lapply(names(log_curves), function(v) {
+      i <- match(keys, rownames(log_curves[[v]]))
+      if (anyNA(i)) stop("Missing curve in ", sample_id, " / ", v)
+      S <- colSums(log_curves[[v]][i, , drop = FALSE])
+      bind_rows(lapply(k_values, function(k) {
+        z <- post_summary(S, t_grid[[v]], min(k, length(i)) / length(i))
+        data.frame(sample = sample_id, variable = v, k = k,
+                   n_species = length(i), as.list(z), check.names = FALSE)
+      }))
+    }))
+  }))
 }
 
+# Save main community distributions, with temperature-wise support fractions.
+community_curves_for <- function(d, layer) {
+  idx <- split(d$species_key, d$sample)
+  bind_rows(lapply(names(idx), function(sample_id) {
+    keys <- unique(idx[[sample_id]])
+    bind_rows(lapply(names(log_curves), function(v) {
+      i <- match(keys, rownames(log_curves[[v]]))
+      if (anyNA(i)) stop("Missing curve in ", sample_id, " / ", v)
+      L <- log_curves[[v]][i, , drop = FALSE]
+      p <- community_distribution(colSums(L), 1) # product of the curves (main)
+      data.frame(sample = sample_id, layer = layer, variable = v,
+                 x = t_grid[[v]], probability = p, n_species = length(i),
+                 supported_fraction = colMeans(support_curves[[v]][i, , drop = FALSE]))
+    }))
+  }))
+}
 post_rc <- post_cit(plot_species)
 
-# ---- Coverage check: choose k ----
-# Plot temperature (T_plot), used only here, to choose k and to check accuracy:
+# ---- Descriptive map comparison; does not select a tuning parameter ----
+
+# Plot temperature (T_plot) is used only for descriptive map agreement:
 #   - Definition: the microclimate BIO5 (max temperature of the warmest month)
 #     and BIO6 (min temperature of the coldest month) of the 2000-2020 period
 #     at the plot location. Not measured in the plots: it is read from the
@@ -580,11 +642,10 @@ post_rc <- post_cit(plot_species)
 #     2000-2020 average).
 #   - Surveys from 2000 on only (calib_from): older surveys had a cooler
 #     climate than the maps and would bias the check.
-#   - Map error (and plot coordinate error) adds to the difference between
-#     CIT and T_plot, so the chosen k is on the conservative (wider interval)
-#     side. CIT - T_plot is not a climatic debt here: the CIT is on average
-#     1-2 °C warmer than T_plot (see coverage_rc$bias), a method offset that
-#     cancels in delta CIT.
+#   - Map and coordinate errors contribute to CIT - T_plot. This comparison
+#     does not fit a parameter or validate distribution intervals independently. CIT - T_plot should not automatically be interpreted as climatic debt: the CIT is on average
+#     1-2 °C warmer than T_plot (see coverage_rc$bias), a possible method offset that only
+#     cancels in delta CIT if it is constant between surveys.
 clim_files <- c(
   BIO5 = "N:/SDMs/SDMs_current/Predictors/Micro_BIO5_EU_CHELSAbased_2000-2020.tif",
   BIO6 = "N:/SDMs/SDMs_current/Predictors/Micro_BIO6_EU_CHELSAbased_2000-2020.tif"
@@ -648,27 +709,27 @@ coverage_rc <- calib %>%
   )
 print(coverage_rc, n = Inf)
 
-for (v in names(k_main)) {
-  if (is.na(k_main[[v]])) {
-    cv <- coverage_rc[coverage_rc$variable == v, ]
-    k_main[[v]] <- cv$k[which.min(abs(cv$coverage - cred))]
-  }
-}
-message("k used for the main CIT: ", paste(names(k_main), k_main, sep = " = ", collapse = ", "))
-if (any(coverage_rc$coverage[coverage_rc$k == 1] < cred - 0.1))
-  warning("Coverage below ", cred - 0.1, " even at k = 1: intervals too narrow for some variable")
+message("Main CIT: product of the full curves, floor ", rate_floor, ", no fitted k")
+# Map agreement is descriptive: the same maps informed the SDMs, and the
+# distribution intervals do not include model/curve-estimation uncertainty.
 
-# Wide table: main CIT at k_main (CIT_BIO5, _sd, _lo, _hi, _mode) and the plain
-# product as sensitivity (CIT_BIO5_prod, _prod_lo, _prod_hi)
+# Wide table: main CIT at k_main (CIT_BIO5, _sd, _lo, _hi, _mode) and, as
+# sensitivity checks, the geometric mean (k = 1: CIT_BIO5_geo, _geo_lo, _geo_hi)
+# and the tempered product (k = 5: CIT_BIO5_k5, _k5_lo, _k5_hi)
 post_wide <- function(post) {
   main <- post %>%
     filter(k == k_main[variable]) %>%
     dplyr::select(sample, n_species, variable, p = mean, p_sd = sd, p_lo = lo,
                   p_hi = hi, p_mode = mode)
-  prod <- post %>%
-    filter(is.infinite(k)) %>%
-    dplyr::select(sample, variable, p_prod = mean, p_prod_lo = lo, p_prod_hi = hi)
-  inner_join(main, prod, by = c("sample", "variable")) %>%
+  geo <- post %>%
+    filter(k == 1) %>%
+    dplyr::select(sample, variable, p_geo = mean, p_geo_lo = lo, p_geo_hi = hi)
+  k5 <- post %>%
+    filter(k == 5) %>%
+    dplyr::select(sample, variable, p_k5 = mean, p_k5_lo = lo, p_k5_hi = hi)
+  main %>%
+    inner_join(geo, by = c("sample", "variable")) %>%
+    inner_join(k5, by = c("sample", "variable")) %>%
     pivot_wider(names_from = variable, values_from = starts_with("p"),
                 names_glue = "CIT_{variable}_{.value}") %>%
     rename_with(~ sub("_p(_|$)", "\\1", .x), starts_with("CIT_"))
@@ -684,7 +745,7 @@ cit_from <- function(d) {
   d %>%
     group_by(sample) %>%
     summarise(
-      n_species = n(),
+      n_species = n_distinct(species_key),
       CIT_BIO5_med = mean(value_BIO5),
       CIT_BIO6_med = mean(value_BIO6),
       CIT_BIO5_w = weighted.mean(value_BIO5, 1 / width_BIO5),
@@ -699,7 +760,7 @@ cit_from <- function(d) {
     )
 }
 
-# Posterior CIT (main) and median-based CIT (sensitivity) per plot-survey
+# Inference-distribution CIT (main) and median-based CIT (sensitivity) per plot-survey
 cit_one <- function(d, post) {
   post_wide(post) %>%
     inner_join(cit_from(d) %>% dplyr::select(-n_species), by = "sample")
@@ -732,11 +793,13 @@ cit_rc %>%
     mean_diff_BIO6 = mean(CIT_BIO6 - CIT_BIO6_herb, na.rm = TRUE)
   )
 
-# Sensitivity: posterior CIT (main) vs plain product, posterior mode and the
-# one-value-per-species CITs (median, width-weighted median, mean, optimum).
-# Mean difference = sensitivity - main. The optimum CIT is NA in plot-surveys
-# where all species are edge_opt, so those are skipped.
-lapply(c(product = "_prod", mode = "_mode", median = "_med", median_w = "_w",
+# Sensitivity: main CIT (mean of the product) vs the geometric mean, the k = 5
+# product, the mode of the community curve and the one-value-per-species CITs
+# (median, width-weighted median, mean, optimum). Per plot-survey:
+# r = Pearson correlation with the main CIT; mean_diff = sensitivity - main (°C).
+# The optimum CIT is NA in plot-surveys where all species are edge_opt, so
+# those are skipped.
+lapply(c(geomean = "_geo", k5 = "_k5", mode = "_mode", median = "_med", median_w = "_w",
          mean = "_mean", optimum = "_opt"), function(s) {
   cit_rc %>%
     summarise(
@@ -749,11 +812,11 @@ lapply(c(product = "_prod", mode = "_mode", median = "_med", median_w = "_w",
 # Share of species left out of the optimum check, per variable
 niches_rc %>% group_by(variable) %>% summarise(n = n(), n_edge_opt = sum(edge_opt))
 
-# ---- Edge check: truncated curves and posteriors at the grid edge ----
-# Monotonic curves (edge_opt) are still high where their data end; rule 1 holds
+# ---- Edge check: truncated curves and inference distributions at the grid edge ----
+# Monotonic curves (edge_opt) are still high where their data end; constant endpoint extension holds
 # that value beyond, so they do not penalise temperatures past the end. In a
 # plot where most species are truncated on the same side, nothing bounds the
-# posterior there and it piles up at the end of the common grid: the CIT is then
+# inference distribution there and it piles up at the end of the common grid: the CIT is then
 # set by where the data stop, not by the species.
 #   - edge_side: side of the supported range where the optimum lies (edge_opt only)
 #   - n_cold_edge_* / n_warm_edge_*: species of the plot-survey truncated on that side
@@ -813,7 +876,7 @@ lapply(c(BIO5 = "BIO5", BIO6 = "BIO6"), function(v) {
               mean_CIT = mean(.data[[paste0("CIT_", v)]]), .groups = "drop")
 })
 
-# Accuracy against plot temperature (surveys from calib_from on): posterior vs
+# Accuracy against plot temperature (surveys from calib_from on): inference distribution vs
 # median-based CIT
 calib %>%
   filter(k == k_main[variable]) %>%
@@ -826,7 +889,38 @@ calib %>%
     r_med = cor(med, T_plot), rmse_med = sqrt(mean((med - T_plot)^2))
   )
 
-# log_curves and t_grid: needed for the gain/loss decomposition (script 08)
+# Community distributions are discrete probability masses on the regular grid.
+community_curves <- bind_rows(
+  community_curves_for(plot_species, "herb_shrub"),
+  community_curves_for(plot_species_herb, "herb_only")
+)
+community_diagnostics <- community_curves %>%
+  group_by(sample, layer, variable) %>%
+  summarise(n_species = first(n_species),
+            unsupported_fraction = sum(probability * (1 - supported_fraction)),
+            cold_edge_mass = sum(probability[x <= min(x) + edge_zone]),
+            warm_edge_mass = sum(probability[x >= max(x) - edge_zone]),
+            .groups = "drop")
+cit_settings <- list(method = "product", k_main = k_main, boundary = boundary_method,
+                     grid_step = grid_step, interval_mass = cred,
+                     bw = bw, min_eff_n = min_eff_n, edge_zone = edge_zone,
+                     response_floor = rate_floor, fitted_tempering = FALSE,
+                     failed_species = if (exists("failed")) failed else NA)
+saveRDS(list(curves = community_curves, diagnostics = community_diagnostics,
+             settings = cit_settings),
+        paste0("I:/DATA/output/CIT/CommunityCurves_BIO5_BIO6", method_tag, ".rds"))
+
+# Script 08 reads k_main (Inf = product), log_curves (floored) and t_grid;
+# script 07f reads log_curves_nofloor. Both use method_tag = "_RawBG_Product".
+
 save(cit_rc, post_rc, coverage_rc, k_main, niches_rc, plot_species, not_monitored, not_surveyed,
-     log_curves, t_grid,
+     log_curves, log_curves_nofloor, rate_floor, t_grid, support_curves,
+     community_diagnostics, cit_settings,
      file = paste0("I:/DATA/output/CIT/CIT_SDMresponse_BIO5_BIO6", method_tag, ".RData"))
+
+# All three comparison methods use the same prepared curves and survey pairs.
+# A separate environment keeps comparison objects out of this script's state.
+if (run_method_comparison) {
+  if (!file.exists(comparison_script)) stop("Comparison script missing: ", comparison_script)
+  source(comparison_script, local = new.env(parent = globalenv()))
+}
