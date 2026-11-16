@@ -34,7 +34,7 @@ library(dplyr)
 #               26 absent -> 114 species used in the CIT.
 ####################################################################################
 
-bin_dir  <- "N:/SDMs/SDMs_current/Results/OriginalSDM_CurrentBinaryMaps_aligned/"
+bin_dir  <- "G:/SDMs/SDMs_current/Results/OriginalSDM_CurrentBinaryMaps_aligned/"
 out_file <- "I:/DATA/output/CIT/SpeciesMatch_SDM_forestREplot.csv"
 
 # SDM species = names of the binary maps. sdm_sp can be set before sourcing this

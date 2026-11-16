@@ -19,15 +19,15 @@ library(tidyr)
 ####################################################################################
 
 # ---- Paths (adjust) ----
-suit_dir     <- "N:/SDMs/SDMs_current/Results/OriginalSDM_CurrentLogisticMaps_aligned/" # merged EU continuous maps
+suit_dir     <- "G:/SDMs/SDMs_current/Results/OriginalSDM_CurrentLogisticMaps_aligned/" # merged EU continuous maps
 suit_pattern <- "\\.tif$"
 # prefixes written by the SDM script: logistic_<sp>.tif / Average_<n>_mdls_<sp>.tif
 suit_prefix  <- "^(logistic_|Average_[0-9]+_mdls_)"
 clim_files   <- c(
-  BIO5 = "N:/SDMs/SDMs_current/Predictors/Micro_BIO5_EU_CHELSAbased_2000-2020.tif",
-  BIO6 = "N:/SDMs/SDMs_current/Predictors/Micro_BIO6_EU_CHELSAbased_2000-2020.tif"
+  BIO5 = "G:/SDMs/SDMs_current/Predictors/Micro_BIO5_EU_CHELSAbased_2000-2020.tif",
+  BIO6 = "G:/SDMs/SDMs_current/Predictors/Micro_BIO6_EU_CHELSAbased_2000-2020.tif"
 )
-out_dir <- "N:/SDMs/SDMs_current/ThermalNiche/"
+out_dir <- "G:/SDMs/SDMs_current/ThermalNiche/"
 n_samp  <- 2e5 # random cells per species (weighted, so the effective size is lower: see ess)
 
 clim <- rast(clim_files)

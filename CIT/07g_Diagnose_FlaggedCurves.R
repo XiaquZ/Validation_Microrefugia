@@ -29,9 +29,9 @@ library(ggplot2)
 ####################################################################################
 
 # ---- Paths (adjust) ----
-mdl_dir     <- "N:/SDMs/SDMs_current/Results/models/BG_thickening_1000km/"
+mdl_dir     <- "G:/SDMs/SDMs_current/Results/models/BG_thickening_1000km/"
 mdl_pattern <- "_ENMeval_swd\\.RData$"
-out_dir     <- "N:/SDMs/SDMs_current/ThermalNiche_RawResponseCurve/"
+out_dir     <- "G:/SDMs/SDMs_current/ThermalNiche_RawResponseCurve/"
 main_tag    <- "_RawBG_Product" # outputs of 07 (use "_RawBG" for the older run)
 out_pdf     <- file.path(out_dir, "Diagnostics_FlaggedCurves.pdf")
 out_csv     <- file.path(out_dir, "Diagnostics_Flags_by_Bandwidth.csv")

@@ -197,7 +197,7 @@ save_fig(p, "fig08_FT_weighted_vs_unweighted", 20, 10)
 ####################################################################################
 # Species distributions: the part 1 samples of BIO5 / BIO6 over the SDM range
 # cells (the range-based equivalent of their thermal response curves).
-samp_dir <- "N:/SDMs/SDMs_current/ThermalNiche/samples"
+samp_dir <- "G:/SDMs/SDMs_current/ThermalNiche/samples"
 # Plots to show, among plots with 5-15 species in both surveys (change of the
 # weighted FT of BIO5 between the baseline and the last resurvey):
 #   - extreme: the largest FT increase (a clear example, not a typical plot)

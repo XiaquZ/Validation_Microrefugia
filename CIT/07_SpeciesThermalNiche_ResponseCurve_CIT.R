@@ -37,9 +37,9 @@ library(ggplot2)
 ####################################################################################
 
 # ---- Paths (adjust) ----
-mdl_dir     <- "N:/SDMs/SDMs_current/Results/models/BG_thickening_1000km/"
+mdl_dir     <- "G:/SDMs/SDMs_current/Results/models/BG_thickening_1000km/"
 mdl_pattern <- "_ENMeval_swd\\.RData$"
-out_dir     <- "N:/SDMs/SDMs_current/ThermalNiche_RawResponseCurve/"
+out_dir     <- "G:/SDMs/SDMs_current/ThermalNiche_RawResponseCurve/"
 # Added to every output name; the same names without the tag are the
 # partial-dependence results of script 07a
 method_tag  <- "_RawBG_Product"
@@ -647,8 +647,8 @@ post_rc <- post_cit(plot_species)
 #     1-2 °C warmer than T_plot (see coverage_rc$bias), a possible method offset that only
 #     cancels in delta CIT if it is constant between surveys.
 clim_files <- c(
-  BIO5 = "N:/SDMs/SDMs_current/Predictors/Micro_BIO5_EU_CHELSAbased_2000-2020.tif",
-  BIO6 = "N:/SDMs/SDMs_current/Predictors/Micro_BIO6_EU_CHELSAbased_2000-2020.tif"
+  BIO5 = "G:/SDMs/SDMs_current/Predictors/Micro_BIO5_EU_CHELSAbased_2000-2020.tif",
+  BIO6 = "G:/SDMs/SDMs_current/Predictors/Micro_BIO6_EU_CHELSAbased_2000-2020.tif"
 )
 calib_from <- 2000
 

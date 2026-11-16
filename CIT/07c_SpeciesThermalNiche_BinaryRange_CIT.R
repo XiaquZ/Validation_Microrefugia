@@ -17,13 +17,13 @@ library(tidyr)
 ####################################################################################
 
 # ---- Paths (adjust) ----
-bin_dir     <- "N:/SDMs/SDMs_current/Results/OriginalSDM_CurrentBinaryMaps_aligned/" # merged EU binary maps
+bin_dir     <- "G:/SDMs/SDMs_current/Results/OriginalSDM_CurrentBinaryMaps_aligned/" # merged EU binary maps
 bin_pattern <- "\\.tif$" # e.g. "^binary_.*\\.tif$"
 clim_files  <- c(
-  BIO5 = "N:/SDMs/SDMs_current/Predictors/Micro_BIO5_EU_CHELSAbased_2000-2020.tif",
-  BIO6 = "N:/SDMs/SDMs_current/Predictors/Micro_BIO6_EU_CHELSAbased_2000-2020.tif"
+  BIO5 = "G:/SDMs/SDMs_current/Predictors/Micro_BIO5_EU_CHELSAbased_2000-2020.tif",
+  BIO6 = "G:/SDMs/SDMs_current/Predictors/Micro_BIO6_EU_CHELSAbased_2000-2020.tif"
 )
-out_dir <- "N:/SDMs/SDMs_current/ThermalNiche/"
+out_dir <- "G:/SDMs/SDMs_current/ThermalNiche/"
 n_samp  <- 1e5 # suitable cells per species (ClimPlant 1e3, Haesen 1e6)
 max_ram_gb <- 60 # RAM budget over all parallel processes (shared workstation)
 

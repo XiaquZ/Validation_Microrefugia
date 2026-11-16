@@ -19,7 +19,7 @@ library(ggplot2)
 ####################################################################################
 
 # ---- Paths (adjust) ----
-dir_08    <- "N:/SDMs/SDMs_current/ThermalNiche_RawResponseCurve/" # outputs of 07
+dir_08    <- "G:/SDMs/SDMs_current/ThermalNiche_RawResponseCurve/" # outputs of 07
 dir_07    <- "I:/DATA/SDM_current/ThermalNiche_07/" # outputs of 07c (incl. samples/), copied from N:
 suffix_08 <- "_RawBG"                               # "_RawBG_TEST" for an 07 test run
 fig_dir   <- file.path(dir_08, "Figures_Compare_07_08") # PNG output; NULL = screen only
