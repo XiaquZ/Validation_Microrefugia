@@ -52,25 +52,28 @@ library(lme4)
 #                     the sub-components are no longer fixed.
 #
 #   Presence-absence only, as in Borderieux et al.; cover is not used. Plots,
-#   species set and interval per plot are those of script 08 (the interval chosen
-#   in script 07c part 4: longest interval >= min_years with >= min_species
-#   species; species present in one survey and monitored in the other). Only the
-#   survey pair and its length are taken from 07c; they depend on the species
-#   lists and survey years, not on any niche value.
+#   species set and survey pair per plot are those of script 08 (survey_pairs of
+#   script 07 section 2: longest interval >= min_years with >= min_species
+#   species; species present in one survey and monitored in the other).
+#
+#   Null model (sections 3 and 4): optional since 2026-11-17, as for script 08
+#   (see script 08b). Set run_null <- TRUE to run it.
 ####################################################################################
 
-method_tag <- "_RawBG_Product" # as in script 08
+# min_species: as in scripts 07 and 08 (3 = MAIN, 5 = sensitivity check). It is
+# not applied here: it only selects the file of script 07, whose survey_pairs
+# were chosen with that minimum, and tags the outputs ("_minSp<n>" if not 3).
+min_species <- 3
+method_tag <- paste0("_RawBG_Product", if (min_species != 3) paste0("_minSp", min_species))
 
 # Script 07 section 2: plot_species (response-curve median and width per
-# species), not_monitored
+# species), not_monitored, survey_pairs (the chosen survey pair per plot)
 load(paste0("I:/DATA/output/CIT/CIT_SDMresponse_BIO5_BIO6", method_tag, ".RData"))
-# Script 07c part 4: the chosen interval per plot (only plotID, sample_b,
-# sample_e and n_years are used)
-cit_change <- local({
-  load("I:/DATA/output/CIT/CIT_change_boot1000_SDMniche_BIO5_BIO6.RData")
-  dplyr::select(cit_change, plotID, sample_b, sample_e, n_years)
-})
+if (!exists("survey_pairs"))
+  stop("survey_pairs missing: rerun section 2 of script 07 (version of 2026-11-17 or later)")
+cit_change <- dplyr::select(survey_pairs, plotID, sample_b, sample_e, n_years)
 
+run_null <- FALSE # TRUE: also run the null model (sections 3 and 4)
 n_null <- 200 # permutations of the null model (Borderieux et al.: 200)
 
 dataset_of <- function(x) sub("^(EU_[0-9]+[a-z]?)_.*", "\\1", x)
@@ -184,6 +187,13 @@ ext_col %>%
     median_share_gained = median(n_gained / n_e)
   )
 
+# Save the partition. ext_col: one row per plot x variable x weighting x ref,
+# in °C per decade (dCIT = ext + col; ext = ext_cold + ext_warm; col =
+# col_cold + col_warm). Main version: weighting == "w", ref == "plot".
+save(ext_col,
+     file = paste0("I:/DATA/output/CIT/ExtCol_partition_MedianCIT_SDMresponse_BIO5_BIO6",
+                   method_tag, ".RData"))
+
 ####################################################################################
 #########################   3. Null model: permuted niches   #######################
 ####################################################################################
@@ -193,6 +203,8 @@ ext_col %>%
 # repeated n_null times. Niche median and width are permuted together, so the
 # weighted version keeps each niche intact. Without a link between a species'
 # niche and its gain or loss, the observed components equal the null ones.
+# Optional (run_null, see the header); everything up to the closing brace
+if (run_null) {
 pool <- distinct(occ, dataset, species_key)
 
 set.seed(16)
@@ -260,5 +272,6 @@ test_dataset %>% filter(weighting == "w", ref == "plot") %>% print(n = Inf)
 test_plot %>% filter(weighting == "w", ref == "plot") %>% print(n = Inf)
 
 save(ext_col, null_runs, obs_null, test_dataset, test_plot,
-     file = paste0("I:/DATA/output/CIT/ExtCol_partition_MedianCIT_SDMresponse_BIO5_BIO6",
+     file = paste0("I:/DATA/output/CIT/ExtCol_nullmodel_MedianCIT_SDMresponse_BIO5_BIO6",
                    method_tag, ".RData"))
+} # end if (run_null)

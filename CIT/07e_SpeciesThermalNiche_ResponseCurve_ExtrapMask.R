@@ -50,6 +50,8 @@ library(ggplot2)
 #        spike species (rules of script 08), niche medians and widths
 #     3. forestREplot plots (the 3,041 plots with a CIT change) in extrapolated
 #        cells, per dataset
+#     4. Delta CIT per plot from the masked curves (CIT as in 07, section 2)
+#        and comparison with the main delta CIT
 ####################################################################################
 
 # ---- Paths (adjust) ----
@@ -436,10 +438,12 @@ if (!is.null(pdf_file_cc)) dev.off()
 ####################################################################################
 #############   3. forestREplot plots in extrapolated cells   ######################
 ####################################################################################
-# The 3,041 plots with a CIT change (chosen interval per plot, script 07c part 4)
+# The 3,041 plots with a CIT change (chosen survey pair per plot, script 07
+# section 2; until 2026-11-17 read from the output of script 07c part 4, which
+# has the same plots). Only the plotIDs are used here.
 cit_change_07 <- local({
-  load("I:/DATA/output/CIT/CIT_change_boot1000_SDMniche_BIO5_BIO6.RData")
-  cit_change
+  load("I:/DATA/output/CIT/CIT_SDMresponse_BIO5_BIO6_RawBG_Product.RData")
+  cit_change_rc
 })
 dataset_of <- function(x) sub("^(EU_[0-9]+[a-z]?)_.*", "\\1", x)
 
@@ -477,3 +481,185 @@ plot_ex_ds <- plot_ex %>%
             .groups = "drop") %>%
   arrange(desc(n_extrap))
 print(filter(plot_ex_ds, n_extrap > 0 | n_na > 0), n = Inf)
+
+####################################################################################
+################   4. Delta CIT from the masked curves   ###########################
+####################################################################################
+# CIT change per plot, computed as in the main analysis (script 07, section 2)
+# but with the masked curves of section 1. Everything else is taken from the
+# saved main run, so that only the species curves differ:
+#   - same species lists per plot-survey and same survey pair per plot
+#     (plot_species, not_monitored, survey_pairs of script 07);
+#   - same common temperature grid (t_grid, 0.1 °C steps) and same floor
+#     (rate_floor = 0.01);
+#   - CIT = mean of the product of the floored curves of the species present
+#     (k = Inf); dCIT_*_dec = (CIT_e - CIT_b) / (n_years / 10), °C per decade.
+# A masked curve has a shorter supported range than the main curve (mostly at
+# the cold end); as in 07 it is held at its end value beyond that range. For a
+# curve with a cold-end hook (section 2) the held value is the hook value.
+# Reads saved files only, so it can run without sections 1 to 3.
+cit_main_tag  <- "_RawBG_Product" # main run of script 07 (section 2)
+# NULL: nothing is written. Set a path to save cit_change_mask and the
+# comparison tables, e.g.
+# "I:/DATA/output/CIT/CIT_change_BIO5_BIO6_RawBG_ExtrapMask0.RData"
+cit_mask_file <- NULL
+
+curves_mask <- readRDS(file.path(out_dir, paste0("Species_ResponseCurves_BIO5_BIO6", method_tag, ".rds")))
+
+m07 <- new.env()
+load(paste0("I:/DATA/output/CIT/CIT_SDMresponse_BIO5_BIO6", cit_main_tag, ".RData"), envir = m07)
+stopifnot(all(is.infinite(m07$k_main))) # main CIT = plain product
+t_grid     <- m07$t_grid
+rate_floor <- m07$rate_floor
+norm_name  <- function(x) tolower(trimws(gsub("[_ ]+", " ", x))) # as in 07
+
+# Species of each chosen survey pair, as in 07: present in a survey and
+# monitored in the other survey of the pair (b = earlier, e = later survey)
+pres_all <- distinct(m07$plot_species, sample, species_key)
+nm_all   <- distinct(m07$not_monitored, sample, species_key)
+pair_species <- bind_rows(
+  m07$survey_pairs %>%
+    inner_join(pres_all, by = c("sample_b" = "sample")) %>%
+    anti_join(nm_all, by = c("sample_e" = "sample", "species_key")) %>%
+    mutate(survey = "b"),
+  m07$survey_pairs %>%
+    inner_join(pres_all, by = c("sample_e" = "sample")) %>%
+    anti_join(nm_all, by = c("sample_b" = "sample", "species_key")) %>%
+    mutate(survey = "e")
+) %>% dplyr::select(plotID, survey, species_key)
+
+# Gaps inside the supported range of a masked curve: after dropping the
+# background points in extrapolated cells, a stretch of temperatures in the
+# middle of a curve can have fewer than min_eff_n effective background points
+# (rate = NA) while both sides still have a value. The main curves of 07 have
+# no such gaps (there a gap is an error). Here the gap is bridged by a straight
+# line between the two supported values next to it, so that the species stays
+# in the CIT; mask_gaps lists the curves concerned.
+#   n_gaps: number of gaps in the curve; gap_from / gap_to: the supported
+#   temperatures (°C) on either side of the widest gap; gap_width = gap_to -
+#   gap_from (°C).
+mask_gaps <- curves_mask %>%
+  filter(!is.na(rate)) %>%
+  arrange(species, variable, x) %>%
+  group_by(species, variable) %>%
+  mutate(step = x - lag(x)) %>%
+  filter(!is.na(step)) %>%
+  summarise(n_gaps = sum(step > 1.5 * min(step)),
+            gap_from = x[which.max(step)] - max(step), gap_to = x[which.max(step)],
+            gap_width = max(step), .groups = "drop") %>%
+  filter(n_gaps > 0) %>%
+  arrange(variable, desc(gap_width))
+cat("Masked curves with a gap:", nrow(mask_gaps), "\n")
+print(mask_gaps, n = Inf)
+
+# Masked curves on the common grid of 07: rates interpolated linearly (also
+# across the gaps listed in mask_gaps), held at the end value beyond the
+# supported range, floored, then log (as in 07).
+log_curves_mask <- lapply(setNames(names(t_grid), names(t_grid)), function(v) {
+  d <- curves_mask[curves_mask$variable == v & !is.na(curves_mask$rate), ]
+  sp <- split(d, d$species)
+  L <- t(vapply(sp, function(s) {
+    s <- s[order(s$x), ]
+    if (nrow(s) < 2) stop("Invalid curve: ", s$species[1], " / ", v)
+    log(pmax(approx(s$x, s$rate, xout = t_grid[[v]], rule = 2)$y, rate_floor))
+  }, numeric(length(t_grid[[v]]))))
+  rownames(L) <- norm_name(names(sp))
+  if (anyDuplicated(rownames(L))) stop("Duplicated normalised species names: ", v)
+  L
+})
+
+# Species of the survey pairs without a masked curve (should be none; a
+# species that failed in section 1 would show up here)
+miss <- setdiff(pair_species$species_key, rownames(log_curves_mask$BIO5))
+if (length(miss) > 0) stop("No masked curve for: ", paste(miss, collapse = ", "))
+
+# CIT (°C) of both surveys of each pair and its change per decade, from a list
+# of log curves (species x grid temperature, one matrix per variable)
+cit_change_from <- function(L) {
+  cit <- bind_rows(lapply(names(t_grid), function(v) {
+    pair_species %>%
+      group_by(plotID, survey) %>%
+      summarise(CIT = {
+        i <- match(unique(species_key), rownames(L[[v]]))
+        if (anyNA(i)) stop("Missing curve in ", plotID[1], " / ", v)
+        S <- colSums(L[[v]][i, , drop = FALSE]) # log of the product
+        p <- exp(S - max(S))
+        sum(p * t_grid[[v]]) / sum(p)           # mean of the community curve
+      }, .groups = "drop") %>%
+      mutate(variable = v)
+  })) %>%
+    pivot_wider(names_from = c(variable, survey), values_from = CIT,
+                names_glue = "CIT_{variable}_{survey}")
+  m07$survey_pairs %>%
+    inner_join(cit, by = "plotID") %>%
+    mutate(dCIT_BIO5_dec = (CIT_BIO5_e - CIT_BIO5_b) / (n_years / 10),
+           dCIT_BIO6_dec = (CIT_BIO6_e - CIT_BIO6_b) / (n_years / 10))
+}
+cit_change_mask <- cit_change_from(log_curves_mask)
+stopifnot(nrow(cit_change_mask) == nrow(m07$survey_pairs))
+
+# Check of this section: the same function with the main curves of 07 must
+# give the saved main delta CIT (cit_change_rc)
+chk <- cit_change_from(m07$log_curves) %>%
+  inner_join(m07$cit_change_rc, by = "plotID", suffix = c("", "_07"))
+stopifnot(nrow(chk) == nrow(m07$cit_change_rc),
+          isTRUE(all.equal(chk$dCIT_BIO5_dec, chk$dCIT_BIO5_dec_07)),
+          isTRUE(all.equal(chk$dCIT_BIO6_dec, chk$dCIT_BIO6_dec_07)))
+
+# ---- Masked vs main, per plot ----
+# One row per plot x variable. CIT_b = baseline CIT (°C), dCIT = CIT change
+# (°C per decade); d_* = masked minus main.
+cmp_cit <- bind_rows(lapply(names(t_grid), function(v) {
+  data.frame(
+    plotID = cit_change_mask$plotID, variable = v, n_years = cit_change_mask$n_years,
+    CIT_b_mask = cit_change_mask[[paste0("CIT_", v, "_b")]],
+    dCIT_mask  = cit_change_mask[[paste0("dCIT_", v, "_dec")]]
+  ) %>%
+    inner_join(data.frame(
+      plotID = m07$cit_change_rc$plotID,
+      CIT_b_main = m07$cit_change_rc[[paste0("CIT_", v, "_b")]],
+      dCIT_main  = m07$cit_change_rc[[paste0("dCIT_", v, "_dec")]]
+    ), by = "plotID")
+})) %>%
+  mutate(d_CIT_b = CIT_b_mask - CIT_b_main, d_dCIT = dCIT_mask - dCIT_main)
+
+# Summary over plots, per variable:
+#   mean_ / sd_dCIT_*: mean and SD across plots of the CIT change (°C per decade)
+#   mean_d_dCIT, sd_d_dCIT, max_abs_d_dCIT: masked minus main CIT change of the
+#     same plot (°C per decade): mean, SD and largest absolute value
+#   r_dCIT: Pearson correlation across plots of masked and main CIT change
+#   same_sign: share of plots where both versions agree on warming / cooling
+#   mean_d_CIT_b, r_CIT_b: the same for the baseline CIT (°C)
+cit_mask_summary <- cmp_cit %>%
+  group_by(variable) %>%
+  summarise(
+    n_plots = n(),
+    mean_dCIT_main = mean(dCIT_main), mean_dCIT_mask = mean(dCIT_mask),
+    sd_dCIT_main = sd(dCIT_main), sd_dCIT_mask = sd(dCIT_mask),
+    mean_d_dCIT = mean(d_dCIT), sd_d_dCIT = sd(d_dCIT),
+    max_abs_d_dCIT = max(abs(d_dCIT)),
+    r_dCIT = cor(dCIT_mask, dCIT_main),
+    same_sign = mean(sign(dCIT_mask) == sign(dCIT_main)),
+    mean_d_CIT_b = mean(d_CIT_b), r_CIT_b = cor(CIT_b_mask, CIT_b_main)
+  )
+print(cit_mask_summary, width = Inf)
+
+# Plots where masking changes the CIT change most
+cmp_cit %>%
+  arrange(desc(abs(d_dCIT))) %>%
+  dplyr::select(variable, plotID, n_years, dCIT_main, dCIT_mask, d_dCIT, d_CIT_b) %>%
+  head(20)
+
+# CIT change per plot, masked vs main (line = 1:1)
+ggplot(cmp_cit, aes(dCIT_main, dCIT_mask)) +
+  geom_abline(colour = "grey50") +
+  geom_point(alpha = 0.3, size = 0.8) +
+  facet_wrap(~variable, scales = "free") +
+  labs(x = "CIT change, main curves (°C per decade)",
+       y = "CIT change, masked curves (°C per decade)") +
+  theme_bw()
+
+if (!is.null(cit_mask_file)) {
+  save(cit_change_mask, cmp_cit, cit_mask_summary, log_curves_mask, mask_gaps, extrap_cut,
+       file = cit_mask_file)
+}

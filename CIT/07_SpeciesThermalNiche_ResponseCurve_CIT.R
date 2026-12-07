@@ -33,7 +33,8 @@ library(ggplot2)
 #       rate_floor (0.01) first. No root and no fitted parameter.
 #       Sensitivity checks: geometric mean of the curves (*_geo), product
 #       tempered by k = 5 (*_k5), one value per species (*_med, *_w, *_mean,
-#       *_opt), and no floor (script 07f).
+#       *_opt), and no floor (script 07f). Script 07j varies min_eff_n and
+#       the floor together.
 ####################################################################################
 
 # ---- Paths (adjust) ----
@@ -78,9 +79,13 @@ raw_bg <- function(mdls, env_bg) {
 # Kernel mean of raw predictions, evaluated entirely on the log scale.
 # eff_n measures kernel-weight support; prediction_eff_n and max_contribution
 # diagnose concentration of predicted contributions, NOT estimation uncertainty.
-resp_realised <- function(t_bg, log_raw, x) {
+# kernel_curve: the kernel mean at every grid value, before any threshold
+# (log_rate not yet rescaled). support_curve: applies the eff_n threshold and
+# rescales to max = 1 over the kept values. min_n = min_eff_n is the MAIN
+# setting; script 07j varies it (0 = no threshold: every finite value is kept).
+kernel_curve <- function(t_bg, log_raw, x) {
   if (any(!is.finite(t_bg))) stop("Non-finite background temperatures")
-  ans <- t(vapply(x, function(g) {
+  t(vapply(x, function(g) {
     lk <- dnorm(t_bg, mean = g, sd = bw, log = TRUE)
     lk <- lk - max(lk)
     w <- exp(lk)
@@ -91,13 +96,18 @@ resp_realised <- function(t_bg, log_raw, x) {
       eff_n = sum(w)^2 / sum(w^2),
       prediction_eff_n = 1 / sum(a^2), max_contribution = max(a))
   }, numeric(4)))
-  supported <- ans[, "eff_n"] >= min_eff_n
+}
+support_curve <- function(ans, min_n = min_eff_n) {
+  supported <- is.finite(ans[, "log_rate"]) & ans[, "eff_n"] >= min_n
   if (sum(supported) < 2) stop("Fewer than two supported curve values")
   lr <- ans[, "log_rate"] - max(ans[supported, "log_rate"])
   lr[!supported] <- NA_real_
   data.frame(rate = exp(lr), log_rate = lr, supported = supported,
              eff_n = ans[, "eff_n"], prediction_eff_n = ans[, "prediction_eff_n"],
              max_contribution = ans[, "max_contribution"])
+}
+resp_realised <- function(t_bg, log_raw, x, min_n = min_eff_n) {
+  support_curve(kernel_curve(t_bg, log_raw, x), min_n)
 }
 
 # Niche statistics from a curve treated as a density over the grid
@@ -124,7 +134,9 @@ curve_stats <- function(x, suit) {
   )
 }
 
-niche_one_species <- function(mdl_file, vars, n_grid) {
+# Selected model(s) of a species, its background and the raw output at the
+# background points. Also used by script 07j.
+load_species_model <- function(mdl_file) {
   species_name <- sub(mdl_pattern, "", basename(mdl_file))
   e <- new.env()
   load(mdl_file, envir = e) # e.swd
@@ -142,6 +154,20 @@ niche_one_species <- function(mdl_file, vars, n_grid) {
   stopifnot(all(pred_names %in% names(e.swd@bg)))
   env_bg <- e.swd@bg[, pred_names]
   raw <- raw_bg(mdls, env_bg)
+  list(species_name = species_name, e.swd = e.swd, res = res, best = best,
+       mdls = mdls, mdl = mdl, env_bg = env_bg, raw = raw)
+}
+
+niche_one_species <- function(mdl_file, vars, n_grid) {
+  m <- load_species_model(mdl_file)
+  species_name <- m$species_name
+  e.swd <- m$e.swd
+  res <- m$res
+  best <- m$best
+  mdls <- m$mdls
+  mdl <- m$mdl
+  env_bg <- m$env_bg
+  raw <- m$raw
 
   # Which temperature features are retained (union over tied models)
   feats <- unique(unlist(lapply(mdls, function(m) names(m$betas))))
@@ -439,7 +465,19 @@ curves_rc <- readRDS(file.path(out_dir, paste0("Species_ResponseCurves_BIO5_BIO6
 # evidence, so the product is too narrow).
 # Beyond the supported range a curve is held at its end value (boundary
 # "constant"); gaps inside the supported range are an error, never interpolated.
+# min_species: minimum number of species with a curve in a plot-survey.
+#   - cit_rc: plot-surveys with fewer species are dropped.
+#   - survey_pairs / cit_change_rc: both surveys of a pair need at least this
+#     number (counted over the species monitored in both surveys), so with a
+#     higher minimum a plot can drop out or get another (shorter) pair.
+#   3 = MAIN. 5 = sensitivity check: set it here, rerun section 2, then run
+#   scripts 08 and 08a with the same min_species, and compare in script 07i.
+# out_tag: tag of the section 2 outputs. The main run keeps the old names
+# (method_tag only); another minimum adds "_minSp<n>", e.g.
+# CIT_SDMresponse_BIO5_BIO6_RawBG_Product_minSp5.RData, so the main results are
+# never overwritten. The species curves of section 1 do not depend on it.
 min_species <- 3
+out_tag <- paste0(method_tag, if (min_species != 3) paste0("_minSp", min_species))
 grid_step <- 0.1
 cred <- 0.9
 boundary_method <- "constant"
@@ -521,10 +559,13 @@ plot_species <- veg %>%
 
 # ---- Inference-distribution CIT from the response curves ----
 # Common grid per variable over the supported range of all species
-t_grid <- lapply(c(BIO5 = "BIO5", BIO6 = "BIO6"), function(v) {
-  r <- range(curves_rc$x[curves_rc$variable == v & !is.na(curves_rc$rate)])
-  seq(floor(r[1]), ceiling(r[2]), by = grid_step)
-})
+common_grid <- function(curves) {
+  lapply(c(BIO5 = "BIO5", BIO6 = "BIO6"), function(v) {
+    r <- range(curves$x[curves$variable == v & !is.na(curves$rate)])
+    seq(floor(r[1]), ceiling(r[2]), by = grid_step)
+  })
+}
+t_grid <- common_grid(curves_rc)
 
 # Preserve support separately from the values extended beyond the endpoints.
 prepare_curve <- function(s, grid, boundary = "constant") {
@@ -551,22 +592,29 @@ prepare_curve <- function(s, grid, boundary = "constant") {
   }, numeric(1))
   list(log_rate = out, supported = grid >= min(sx) & grid <= max(sx))
 }
-prepared_curves <- lapply(names(t_grid), function(v) {
-  d <- curves_rc[curves_rc$variable == v, ]
-  sp <- split(d, d$species)
-  keys <- norm_name(names(sp))
-  if (anyDuplicated(keys)) stop("Duplicated normalised species names: ", v)
-  out <- lapply(sp, prepare_curve, grid = t_grid[[v]], boundary = boundary_method)
-  L <- do.call(rbind, lapply(out, `[[`, "log_rate"))
-  U <- do.call(rbind, lapply(out, `[[`, "supported"))
-  rownames(L) <- rownames(U) <- keys
-  list(log_rate = L, supported = U)
-})
-names(prepared_curves) <- names(t_grid)
+prepare_all <- function(curves, grid, boundary = boundary_method) {
+  out <- lapply(names(grid), function(v) {
+    d <- curves[curves$variable == v, ]
+    sp <- split(d, d$species)
+    keys <- norm_name(names(sp))
+    if (anyDuplicated(keys)) stop("Duplicated normalised species names: ", v)
+    out <- lapply(sp, prepare_curve, grid = grid[[v]], boundary = boundary)
+    L <- do.call(rbind, lapply(out, `[[`, "log_rate"))
+    U <- do.call(rbind, lapply(out, `[[`, "supported"))
+    rownames(L) <- rownames(U) <- keys
+    list(log_rate = L, supported = U)
+  })
+  names(out) <- names(grid)
+  out
+}
+prepared_curves <- prepare_all(curves_rc, t_grid)
+# Floor of a matrix of log curves; floor = rate_floor is the MAIN setting,
+# floor = 0 leaves the curves as they are (script 07j).
+floor_curves <- function(L, floor = rate_floor) if (floor > 0) pmax(L, log(floor)) else L
 # log_curves: floored, used for the CIT here and in script 08.
 # log_curves_nofloor: as interpolated, for the no-floor check of script 07f.
 log_curves_nofloor <- lapply(prepared_curves, `[[`, "log_rate")
-log_curves <- lapply(log_curves_nofloor, function(L) pmax(L, log(rate_floor)))
+log_curves <- lapply(log_curves_nofloor, floor_curves)
 stopifnot(identical(dimnames(log_curves$BIO5), dimnames(log_curves_nofloor$BIO5)))
 # Share of curve values (species x grid temperature) raised by the floor
 sapply(names(log_curves), function(v) mean(log_curves_nofloor[[v]] < log(rate_floor)))
@@ -592,16 +640,18 @@ post_summary <- function(S, x, wt) {
 # Match species independently for each BIO variable; never reuse row indices.
 # Missing/invalid curves are errors rather than uninformative flat species
 # that would still count in n (the k / n weight of the sensitivity checks).
-post_cit <- function(d) {
+# L, grid: the log curves and common grid to use; the defaults are the MAIN
+# ones (script 07j passes other versions).
+post_cit <- function(d, L = log_curves, grid = t_grid) {
   idx <- split(d$species_key, d$sample)
   bind_rows(lapply(names(idx), function(sample_id) {
     keys <- unique(idx[[sample_id]])
-    bind_rows(lapply(names(log_curves), function(v) {
-      i <- match(keys, rownames(log_curves[[v]]))
+    bind_rows(lapply(names(L), function(v) {
+      i <- match(keys, rownames(L[[v]]))
       if (anyNA(i)) stop("Missing curve in ", sample_id, " / ", v)
-      S <- colSums(log_curves[[v]][i, , drop = FALSE])
+      S <- colSums(L[[v]][i, , drop = FALSE])
       bind_rows(lapply(k_values, function(k) {
-        z <- post_summary(S, t_grid[[v]], min(k, length(i)) / length(i))
+        z <- post_summary(S, grid[[v]], min(k, length(i)) / length(i))
         data.frame(sample = sample_id, variable = v, k = k,
                    n_species = length(i), as.list(z), check.names = FALSE)
       }))
@@ -889,6 +939,75 @@ calib %>%
     r_med = cor(med, T_plot), rmse_med = sqrt(mean((med - T_plot)^2))
   )
 
+# ---- Survey pair per plot and CIT change (delta CIT per decade) ----
+# One interval per plot, as in De Frenne et al. (2013): of all pairs of surveys
+# of a plot (earlier = b, later = e), the longest one that is at least
+# min_years long and has at least min_species species with a curve in both
+# surveys (ties: earliest baseline). Only species monitored in both surveys are
+# counted and used (not_monitored), so that an unmonitored species does not
+# look like a loss or a colonisation. Rates over a few years are dominated by
+# noise, hence min_years = 10 (De Frenne et al. 2013: at least 10 years).
+# The choice depends on the species lists and survey years only, not on any
+# curve. Until 2026-11-17 it was made in script 07c (part 4); the pairs are
+# identical (3,041 plots, checked 2026-11-17). Scripts 07f, 08 and 08a read
+# survey_pairs from the file saved below.
+min_years <- 10
+pres_all <- distinct(plot_species, sample, species_key)
+nm_all <- distinct(not_monitored, sample, species_key)
+surveys <- pres_all %>%
+  distinct(sample) %>%
+  inner_join(survey_year, by = "sample") %>%
+  dplyr::select(plotID, sample, year)
+pairs <- inner_join(surveys, surveys, by = "plotID", suffix = c("_b", "_e"),
+                    relationship = "many-to-many") %>%
+  filter(year_e > year_b)
+# Species of each pair: present in a survey and monitored in the other survey
+pair_species <- bind_rows(
+  pairs %>%
+    inner_join(pres_all, by = c("sample_b" = "sample"), relationship = "many-to-many") %>%
+    anti_join(nm_all, by = c("sample_e" = "sample", "species_key")) %>%
+    mutate(survey = "b"),
+  pairs %>%
+    inner_join(pres_all, by = c("sample_e" = "sample"), relationship = "many-to-many") %>%
+    anti_join(nm_all, by = c("sample_b" = "sample", "species_key")) %>%
+    mutate(survey = "e")
+)
+survey_pairs <- pair_species %>%
+  count(plotID, sample_b, sample_e, year_b, year_e, survey) %>%
+  pivot_wider(names_from = survey, values_from = n, values_fill = 0) %>%
+  filter(b >= min_species, e >= min_species, year_e - year_b >= min_years) %>%
+  group_by(plotID) %>%
+  arrange(desc(year_e - year_b), year_b, .by_group = TRUE) %>%
+  slice(1) %>%
+  ungroup() %>%
+  transmute(plotID, sample_b, sample_e, year_b, year_e, n_years = year_e - year_b,
+            n_species_b = b, n_species_e = e)
+cat("Plots with a survey pair:", nrow(survey_pairs), "\n")
+print(summary(survey_pairs$n_years))
+
+# Main CIT (k_main) of both surveys from the species of the chosen pair, and
+# its change: dCIT_*_dec = (CIT_e - CIT_b) / (n_years / 10), in °C per decade.
+# One row per plot. CIT_*_b / CIT_*_e can differ slightly from cit_rc for the
+# same plot-survey, because species not monitored in the other survey are
+# left out here.
+post_chg <- pair_species %>%
+  semi_join(survey_pairs, by = c("plotID", "sample_b", "sample_e")) %>%
+  transmute(sample = paste(plotID, survey, sep = "|"), species_key) %>%
+  post_cit() %>%
+  filter(k == k_main[variable]) %>%
+  mutate(plotID = sub("[|][be]$", "", sample), survey = sub("^.*[|]", "", sample)) %>%
+  dplyr::select(plotID, survey, variable, CIT = mean) %>%
+  pivot_wider(names_from = c(variable, survey), values_from = CIT,
+              names_glue = "CIT_{variable}_{survey}")
+cit_change_rc <- survey_pairs %>%
+  inner_join(post_chg, by = "plotID") %>%
+  mutate(dCIT_BIO5_dec = (CIT_BIO5_e - CIT_BIO5_b) / (n_years / 10),
+         dCIT_BIO6_dec = (CIT_BIO6_e - CIT_BIO6_b) / (n_years / 10))
+stopifnot(nrow(cit_change_rc) == nrow(survey_pairs))
+cit_change_rc %>%
+  summarise(n_plots = n(), mean_dCIT_BIO5 = mean(dCIT_BIO5_dec), sd_dCIT_BIO5 = sd(dCIT_BIO5_dec),
+            mean_dCIT_BIO6 = mean(dCIT_BIO6_dec), sd_dCIT_BIO6 = sd(dCIT_BIO6_dec))
+
 # Community distributions are discrete probability masses on the regular grid.
 community_curves <- bind_rows(
   community_curves_for(plot_species, "herb_shrub"),
@@ -905,18 +1024,25 @@ cit_settings <- list(method = "product", k_main = k_main, boundary = boundary_me
                      grid_step = grid_step, interval_mass = cred,
                      bw = bw, min_eff_n = min_eff_n, edge_zone = edge_zone,
                      response_floor = rate_floor, fitted_tempering = FALSE,
+                     min_species = min_species, min_years = min_years,
                      failed_species = if (exists("failed")) failed else NA)
-saveRDS(list(curves = community_curves, diagnostics = community_diagnostics,
-             settings = cit_settings),
-        paste0("I:/DATA/output/CIT/CommunityCurves_BIO5_BIO6", method_tag, ".rds"))
+# The community curves do not depend on min_species (all plot-surveys are
+# kept), so they are saved for the main run only.
+if (min_species == 3)
+  saveRDS(list(curves = community_curves, diagnostics = community_diagnostics,
+               settings = cit_settings),
+          paste0("I:/DATA/output/CIT/CommunityCurves_BIO5_BIO6", method_tag, ".rds"))
 
-# Script 08 reads k_main (Inf = product), log_curves (floored) and t_grid;
-# script 07f reads log_curves_nofloor. Both use method_tag = "_RawBG_Product".
+# Script 08 reads k_main (Inf = product), log_curves (floored), t_grid and
+# survey_pairs; the delta CIT per plot for later analyses is cit_change_rc;
+# script 07f reads log_curves_nofloor. Both use the same tag as out_tag here
+# ("_RawBG_Product", plus "_minSp<n>" when min_species is not 3).
 
 save(cit_rc, post_rc, coverage_rc, k_main, niches_rc, plot_species, not_monitored, not_surveyed,
      log_curves, log_curves_nofloor, rate_floor, t_grid, support_curves,
+     survey_pairs, cit_change_rc, min_years,
      community_diagnostics, cit_settings,
-     file = paste0("I:/DATA/output/CIT/CIT_SDMresponse_BIO5_BIO6", method_tag, ".RData"))
+     file = paste0("I:/DATA/output/CIT/CIT_SDMresponse_BIO5_BIO6", out_tag, ".RData"))
 
 # All three comparison methods use the same prepared curves and survey pairs.
 # A separate environment keeps comparison objects out of this script's state.

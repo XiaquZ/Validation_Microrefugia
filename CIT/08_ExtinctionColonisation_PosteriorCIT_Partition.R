@@ -1,14 +1,18 @@
 library(dplyr)
 library(tidyr)
 library(lme4)
+library(ggplot2)
 
 ####################################################################################
 #   Partition of the plot-level CIT change into extinction and colonisation of
-#   cold- and warm-adapted species, for the posterior (product-of-curves) CIT of
-#   script 07. Same question, plots, species sets, null model and tests as
-#   script 08a (Borderieux et al. 2024, Nat. Ecol. Evol.), which does this for the
-#   one-value-per-species CIT (median of the response curve, script 07) as a
-#   sensitivity check; no binary range maps since 2026-11-16.
+#   colder and warmer species, for the posterior (product-of-curves) CIT of
+#   script 07. Same question, plots and species sets as script 08a (Borderieux
+#   et al. 2024, Nat. Ecol. Evol.), which does this for the one-value-per-species
+#   CIT (median of the response curve, script 07) as a sensitivity check; no
+#   binary range maps since 2026-11-16.
+#   The null model and rarefaction (former sections 3 and 4) are no longer part
+#   of the main analysis (2026-11-17): the delta CIT is validated against the
+#   microrefugia indices instead. They are kept in the optional script 08b.
 #
 #   Why not equation 1 of Borderieux et al.: it is exact for a weighted mean of
 #   species values. The posterior CIT is the mean of
@@ -18,8 +22,8 @@ library(lme4)
 #
 #   Shapley decomposition. Per plot, the species lost or gained between the
 #   baseline (b) and the resurvey (e) form four groups:
-#     ext_cold = lost cold-adapted     ext_warm = lost warm-adapted
-#     col_cold = gained cold-adapted   col_warm = gained warm-adapted
+#     ext_cold = lost colder species     ext_warm = lost warmer species
+#     col_cold = gained colder species   col_warm = gained warmer species
 #   Starting from the baseline list, "applying" a group removes it (losses) or
 #   adds it (gains); all four applied = resurvey list. v(S) = posterior CIT
 #   with the groups in S applied (16 subsets). Shapley value of group g =
@@ -30,9 +34,9 @@ library(lme4)
 #   col = col_cold + col_warm.
 #   Units: deg C per decade (divided by the interval in decades), as in 10.
 #
-#   Cold / warm relative to the plot (as the "plot" reference of script 08a).
-#   A species is cold-adapted in a plot if its curve pulls that plot's
-#   baseline CIT down:
+#   Colder / warmer species, relative to the plot (wording agreed 2026-11-18;
+#   as the "plot" reference of 08a). A species is COLDER if its thermal preference
+#   lies below the plot's baseline CIT, WARMER if above. From the whole curve:
 #       tilt_i = Cov_pb(T, log r_i(T)) = sum_T p_b(T) (T - CIT_b) log r_i(T)
 #   with p_b = baseline posterior of the plot (curve held at its edge value and
 #   floored, exactly as used in the CIT). tilt_i < 0 -> cold, otherwise warm.
@@ -107,28 +111,31 @@ library(lme4)
 #   forest covers a larger share of the background in cool regions). If ΔCIT
 #   and its partition change little without them, the results are robust.
 #
-#   Plots and species: the intervals chosen in script 07c part 4 (cit_change:
-#   longest interval >= min_years with >= min_species species in both
-#   surveys), species present in one survey and monitored in the other, as in
+#   Plots and species: the survey pair chosen in script 07 section 2
+#   (survey_pairs: longest interval >= min_years with >= min_species species in
+#   both surveys), species present in one survey and monitored in the other, as in
 #   script 08a. Plots with fewer than min_species species with a curve in one
 #   survey are dropped. Herb + shrub layer (H, SH, S), as the main CIT of 07.
 ####################################################################################
 
-method_tag <- "_RawBG_Product" # output tag of script 07 (main: product of curves)
-
-# Script 07 section 2: plot_species, not_monitored, niches_rc, k_main, log_curves, t_grid
-load(paste0("I:/DATA/output/CIT/CIT_SDMresponse_BIO5_BIO6", method_tag, ".RData"))
-# Script 07c part 4: the chosen interval per plot (only cit_change is taken)
-cit_change_07 <- local({
-  load("I:/DATA/output/CIT/CIT_change_boot1000_SDMniche_BIO5_BIO6.RData")
-  cit_change
-})
-
+# min_species: minimum number of species with a curve per survey, as in script
+# 07 section 2. 3 = MAIN; 5 = sensitivity check (run section 2 of script 07
+# with the same value first). A minimum other than 3 adds "_minSp<n>" to
+# method_tag, so that this script reads the matching file of script 07 and
+# writes its own outputs (RData, figures, xlsx) under separate names.
 min_species <- 3
-n_null <- 200 # permutations of the null model (Borderieux et al.: 200)
-n_rare <- 200 # runs of the rarefaction model (3b) and the rarefied null (3c) (Borderieux et al.: 200)
-# Set test values (e.g. 10) here, not in the console, so that 3, 3b and 3c use
-# the same values; section 4 checks the run counts before testing.
+# Output tag of script 07 (main: product of curves)
+method_tag <- paste0("_RawBG_Product", if (min_species != 3) paste0("_minSp", min_species))
+
+# Script 07 section 2: plot_species, not_monitored, niches_rc, k_main, log_curves,
+# t_grid, survey_pairs
+load(paste0("I:/DATA/output/CIT/CIT_SDMresponse_BIO5_BIO6", method_tag, ".RData"))
+# survey_pairs (script 07 section 2): the chosen survey pair per plot
+if (!exists("survey_pairs"))
+  stop("survey_pairs missing: rerun section 2 of script 07 (version of 2026-11-17 or later)")
+# The file must have been made with the same minimum (saved since 2026-12-07)
+if (exists("cit_settings") && !is.null(cit_settings$min_species))
+  stopifnot(cit_settings$min_species == min_species)
 
 norm_name <- function(x) tolower(trimws(gsub("[_ ]+", " ", x)))
 dataset_of <- function(x) sub("^(EU_[0-9]+[a-z]?)_.*", "\\1", x)
@@ -138,7 +145,7 @@ dataset_of <- function(x) sub("^(EU_[0-9]+[a-z]?)_.*", "\\1", x)
 ####################################################################################
 nm <- distinct(not_monitored, sample, species_key)
 pres <- distinct(plot_species, sample, species_key)
-chosen <- dplyr::select(cit_change_07, plotID, sample_b, sample_e, n_years)
+chosen <- dplyr::select(survey_pairs, plotID, sample_b, sample_e, n_years)
 
 # Present in a survey and monitored in the other survey (as in script 08a)
 occ <- full_join(
@@ -159,7 +166,7 @@ occ <- full_join(
   filter(sum(o_b) >= min_species, sum(o_e) >= min_species) %>%
   ungroup()
 
-cat("Plots:", n_distinct(occ$plotID), "of", nrow(chosen), "intervals of script 07c\n")
+cat("Plots:", n_distinct(occ$plotID), "of", nrow(chosen), "survey pairs of script 07\n")
 
 plot_list <- split(occ, occ$plotID)
 plot_info <- distinct(occ, plotID, dataset, n_years)
@@ -358,318 +365,417 @@ ext_col_rc %>%
             mean_main = mean(main), mean_sens = mean(sens), .groups = "drop") %>%
   print(n = Inf)
 
-####################################################################################
-#########################   3. Null model: permuted curves   #######################
-####################################################################################
-# Why a null model: the four parts are not zero without any thermal signal.
-# By definition, losing a cold species raises the CIT (ext_cold > 0), losing a
-# warm one lowers it (ext_warm < 0), and so on; their size also depends on how
-# many species turn over and on curve widths. The question is whether a part is
-# LARGER than expected if the lost and gained species had random thermal niches.
-# How: as in script 08a, whole curves are permuted among the species of the
-# dataset's species pool (regional flora). Which species are lost / gained and
-# how many stay as observed; only the curve each species carries is shuffled.
-# Then CIT, dCIT, labels and Shapley parts are recomputed (main labels).
-# Section 4 tests observed - null (mean of the n_null runs per plot).
-# Why 200 runs: as Borderieux et al. (2024), comparable with script 08a. Only
-# the null MEAN per plot is used, whose Monte Carlo error is sd / sqrt(200),
-# about 7% of the null spread, and is then averaged over ~3000 plots. Per-plot
-# permutation p-values would need >= 999 runs; they are not computed here.
-pool <- distinct(occ, dataset, species_key)
-
-set.seed(16)
-t_null <- Sys.time()
-null_runs_rc <- bind_rows(lapply(seq_len(n_null), function(k) {
-  if (k %% max(1, n_null %/% 10) == 0)
-    cat("Null model:", k, "of", n_null, format(Sys.time(), "(%H:%M)"), "\n")
-  perm <- pool %>%
-    group_by(dataset) %>%
-    mutate(src = species_key[sample.int(n())]) %>%
-    ungroup()
-  src <- lapply(split(perm, perm$dataset), function(d) setNames(d$src, d$species_key))
-  per_decade(run_partition(src = src)) %>%
-    dplyr::select(plotID, variable, all_of(comp_cols)) %>%
-    mutate(run = k)
-}))
-t_null <- difftime(Sys.time(), t_null, units = "mins")
-cat(sprintf("Null model: %d runs in %.1f min (%.2f min per run; 200 runs ~ %.0f min)\n",
-            n_null, as.numeric(t_null), as.numeric(t_null) / n_null,
-            200 * as.numeric(t_null) / n_null))
-
-null_mean_rc <- null_runs_rc %>%
-  group_by(plotID, variable) %>%
-  summarise(across(all_of(comp_cols), ~ mean(.x, na.rm = TRUE)), .groups = "drop")
 
 ####################################################################################
-####################   3b. Rarefaction model: equal occurrences   ##################
+#####################   3. Delta CIT and its parts: summary, figures   #############
 ####################################################################################
-# Why: more species are lost than gained (BIO5 main: ~10,100 losses vs ~7,700
-# gains over ~3000 plots, i.e. richness falls by ~0.8 species per plot). Part
-# of this may be methodological (resurveys at a different time of year, other
-# observers, species overlooked). In this method the imbalance matters by
-# itself: fewer species at the resurvey widen the posterior (tempering k/n),
-# and more losses than gains give the extinction parts more weight in the
-# Shapley decomposition. The permutation null (section 3) keeps the imbalance
-# in both observed and null, so it does not answer: does the result hold if
-# richness had not changed? This model does.
-# As Borderieux et al. (2024, "rarefaction null model"): within each dataset
-# (their ecoregion), occurrences of the survey with more occurrences in total
-# are removed at random until both surveys have the same total; repeated
-# n_rare times and averaged per plot.
-# Adapted to resurveyed plots: only occurrences NOT present in the other
-# survey are removed, i.e. random lost species if the baseline has more
-# occurrences, random gained species if the resurvey has more. Removing a
-# baseline occurrence of a persisting species would turn it into an artificial
-# gain. Totals per survey = persisting + lost (baseline) and persisting +
-# gained (resurvey), so this gives equal totals: lost = gained per dataset.
-# Plots with < min_species left in a survey -> NA in that run.
-occ %>%
-  summarise(n_lost = sum(o_b == 1 & o_e == 0), n_gained = sum(o_b == 0 & o_e == 1),
-            n_persist = sum(o_b == 1 & o_e == 1),
-            lost_minus_gained_per_plot = (n_lost - n_gained) / n_distinct(plotID))
+# Main version only: all species, cold / warm labels by the tilt (version ==
+# "main"). The versions without cold-cut or spike species are sensitivity
+# checks (compared with the main version at the end of section 2).
+# Everything is per plot and in °C per decade.
+fig_dir <- "I:/Figures_WP3" # folder for the figures (PNG, 300 dpi) and the xlsx table; NULL = only show them
+# What the figures of the parts show:
+#   "mean" (main text): plain mean over plots, every plot counts the same; no
+#          interval is drawn (one computed over plots as if they were
+#          independent would be too narrow)
+#   "est"  (supplement): estimate of the mixed model with dataset as random
+#          intercept, with its 95% interval
+fig_value <- "mean"
 
-# One random thinning of occ: per dataset, random lost (or gained) species
-# removed until n_lost = n_gained. Returns the thinned plot list.
-thin_occ <- function() {
-  o <- occ %>%
-    group_by(dataset) %>%
-    group_modify(function(d, key) {
-      lost   <- which(d$o_b == 1 & d$o_e == 0)
-      gained <- which(d$o_b == 0 & d$o_e == 1)
-      excess <- length(lost) - length(gained)
-      if (excess > 0) d$o_b[lost[sample.int(length(lost), excess)]] <- 0
-      if (excess < 0) d$o_e[gained[sample.int(length(gained), -excess)]] <- 0
-      d
-    }) %>%
-    ungroup()
-  split(o, o$plotID)
+# cold = ext_cold + col_cold (loss and gain of colder species), warm = ext_warm +
+# col_warm (loss and gain of warmer species); cold + warm = delta CIT
+main_rc <- filter(ext_col_rc, version == "main") %>%
+  mutate(cold = ext_cold + col_cold, warm = ext_warm + col_warm)
+part_levels <- c("ext_cold", "ext_warm", "col_cold", "col_warm")
+
+# Mean over plots with a 95% confidence interval that accounts for plots of the
+# same dataset being alike: intercept-only mixed model, dataset as random
+# intercept (Wald interval). mean = plain mean over plots; est / lo / hi =
+# model estimate and interval (est weights large datasets less than the plain
+# mean does).
+mean_ci <- function(y, dataset) {
+  ok <- !is.na(y)
+  m <- suppressMessages(lmer(y ~ 1 + (1 | dataset), data = data.frame(y = y[ok], dataset = dataset[ok])))
+  ci <- confint(m, parm = "(Intercept)", method = "Wald")
+  tibble(n_plots = sum(ok), mean = mean(y[ok]), est = fixef(m)[[1]], lo = ci[1], hi = ci[2])
 }
 
-set.seed(17)
-t_rare <- Sys.time()
-rare_runs_rc <- bind_rows(lapply(seq_len(n_rare), function(k) {
-  if (k %% max(1, n_rare %/% 10) == 0)
-    cat("Rarefaction:", k, "of", n_rare, format(Sys.time(), "(%H:%M)"), "\n")
-  per_decade(run_partition(pl = thin_occ())) %>%
-    dplyr::select(plotID, variable, all_of(comp_cols)) %>%
-    mutate(run = k)
-}))
-t_rare <- difftime(Sys.time(), t_rare, units = "mins")
-cat(sprintf("Rarefaction: %d runs in %.1f min (200 runs ~ %.0f min)\n",
-            n_rare, as.numeric(t_rare), 200 * as.numeric(t_rare) / n_rare))
-
-rare_mean_rc <- rare_runs_rc %>%
-  group_by(plotID, variable) %>%
-  summarise(across(all_of(comp_cols), ~ mean(.x, na.rm = TRUE)), .groups = "drop") %>%
-  filter(!is.na(dCIT))
-
-####################################################################################
-##############   3c. Null model on the rarefied data (thinned + permuted)   ##########
-####################################################################################
-# Why: the null model (section 3) is not 0 for ext and col (checked 2026-11-09,
-# n_null = 10: BIO6 null ext -0.018, null col +0.022 °C/decade, both p < 0.001
-# vs 0; null dCIT ~ 0). First guess: the richness decline. NOT confirmed: the
-# rarefied null (this section, n_rare = 10) still has BIO6 ext -0.020 and col
-# +0.019 (p < 1e-6 vs 0) with equal losses and gains per dataset. So it is a
-# property of the posterior mean itself: with random curves, removing a species
-# tends to lower the CIT and adding one to raise it (non-linear in the species
-# set), and the two cancel in dCIT. Hence ext and col are only interpretable
-# against a null, never against 0. Kept: the rarefied parts
-# (3b) cannot be tested against 0 either: they need their own null, with the
-# same thinning. Each run here: one random thinning (as 3b) AND one random
-# permutation of curves (as 3), then the partition. Averaged per plot ->
-# rare_null_mean_rc. Section 4e tests rarefied observed (3b) vs this null.
-# Also tells whether the bias in the null ext / col disappears once losses and
-# gains are balanced (test against 0 in 4e).
-set.seed(18)
-t_rnull <- Sys.time()
-rare_null_runs_rc <- bind_rows(lapply(seq_len(n_rare), function(k) {
-  if (k %% max(1, n_rare %/% 10) == 0)
-    cat("Rarefied null:", k, "of", n_rare, format(Sys.time(), "(%H:%M)"), "\n")
-  pl <- thin_occ()
-  perm <- pool %>%
-    group_by(dataset) %>%
-    mutate(src = species_key[sample.int(n())]) %>%
-    ungroup()
-  src <- lapply(split(perm, perm$dataset), function(d) setNames(d$src, d$species_key))
-  per_decade(run_partition(src = src, pl = pl)) %>%
-    dplyr::select(plotID, variable, all_of(comp_cols)) %>%
-    mutate(run = k)
-}))
-t_rnull <- difftime(Sys.time(), t_rnull, units = "mins")
-cat(sprintf("Rarefied null: %d runs in %.1f min (200 runs ~ %.0f min)\n",
-            n_rare, as.numeric(t_rnull), 200 * as.numeric(t_rnull) / n_rare))
-
-rare_null_mean_rc <- rare_null_runs_rc %>%
-  group_by(plotID, variable) %>%
-  summarise(across(all_of(comp_cols), ~ mean(.x, na.rm = TRUE)), .groups = "drop") %>%
-  filter(!is.na(dCIT))
-
-####################################################################################
-###########################   4. Observed vs null model   ##########################
-####################################################################################
-# Run counts: 3 must have n_null runs, 3b and 3c n_rare runs each. Stops if a
-# section was last run with other settings (found 2026-11-10: 3c had 10 runs
-# while 3 and 3b had 200).
-run_counts <- c(null_3 = n_distinct(null_runs_rc$run),
-                rare_3b = n_distinct(rare_runs_rc$run),
-                rare_null_3c = n_distinct(rare_null_runs_rc$run))
-print(run_counts)
-stopifnot("rerun section 3 (n_null runs)" = run_counts[["null_3"]] == n_null,
-          "rerun section 3b (n_rare runs)" = run_counts[["rare_3b"]] == n_rare,
-          "rerun section 3c (n_rare runs)" = run_counts[["rare_null_3c"]] == n_rare)
-
-obs_null_rc <- ext_col_rc %>%
-  filter(version == "main") %>%
-  dplyr::select(plotID, dataset, variable, all_of(comp_cols)) %>%
-  pivot_longer(all_of(comp_cols), names_to = "component", values_to = "obs") %>%
-  left_join(null_mean_rc %>%
-              pivot_longer(all_of(comp_cols), names_to = "component", values_to = "null"),
-            by = c("plotID", "variable", "component")) %>%
-  filter(!is.na(obs), !is.na(null)) %>%
-  mutate(component = factor(component, levels = comp_cols))
-
-# a) Per dataset, paired Wilcoxon across datasets (as Borderieux et al.)
-test_dataset_rc <- obs_null_rc %>%
-  group_by(dataset, variable, component) %>%
-  summarise(obs = mean(obs), null = mean(null), .groups = "drop") %>%
-  group_by(variable, component) %>%
-  summarise(
-    n_datasets = n(),
-    mean_obs = mean(obs),
-    mean_null = mean(null),
-    p_wilcox = wilcox.test(obs, null, paired = TRUE)$p.value,
-    .groups = "drop"
-  )
-
-# b) Plot level: observed - null, dataset as random intercept, Wald 95% CI
-test_plot_rc <- obs_null_rc %>%
-  group_by(variable, component) %>%
-  group_modify(function(d, key) {
-    m <- lmer(I(obs - null) ~ 1 + (1 | dataset), data = d)
-    ci <- confint(m, parm = "(Intercept)", method = "Wald")
-    tibble(n_plots = nrow(d), mean_obs = mean(d$obs), mean_null = mean(d$null),
-           diff = fixef(m)[[1]], diff_lo = ci[1], diff_hi = ci[2])
-  }) %>%
+# ---- Delta CIT per decade ----
+# n_plots = plots with a survey pair; median, sd = over plots; share_warming =
+# share of plots with delta CIT > 0
+dcit_summary <- main_rc %>%
+  group_by(variable) %>%
+  group_modify(~ bind_cols(mean_ci(.x$dCIT, .x$dataset),
+                           tibble(median = median(.x$dCIT), sd = sd(.x$dCIT),
+                                  share_warming = mean(.x$dCIT > 0)))) %>%
   ungroup()
+print(dcit_summary, width = Inf)
 
-test_dataset_rc %>% print(n = Inf)
-test_plot_rc %>% print(n = Inf)
+# Figure: distribution of delta CIT over plots. Dashed line = 0 (no change),
+# solid line = plain mean over plots (the numbers for the caption are in
+# dcit_summary). The x axis is cut at the 1st and 99th
+# percentile so that a few extreme plots do not hide the bulk.
+dcit_lim <- quantile(main_rc$dCIT, c(0.01, 0.99))
+p_dcit <- ggplot(main_rc, aes(dCIT)) +
+  geom_histogram(binwidth = 0.05, fill = "grey55", colour = "white", linewidth = 0.1) +
+  geom_vline(xintercept = 0, linetype = 2, colour = "grey20") +
+  geom_vline(data = dcit_summary, aes(xintercept = mean), colour = "black", linewidth = 0.7) +
+  facet_wrap(~variable, labeller = as_labeller(c(
+    BIO5 = "BIO5: max. temperature of the warmest month",
+    BIO6 = "BIO6: min. temperature of the coldest month"))) +
+  coord_cartesian(xlim = dcit_lim) +
+  labs(x = "Change in community-inferred temperature (°C per decade)", y = "Number of plots") +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank())
+print(p_dcit)
 
-# c) Null model against 0 (as Borderieux et al.: "the absence of significant
-# thermophilization in the random thermal optimum model demonstrated a link
-# between changes in species occurrences and their thermal optima").
-# Only dCIT, ext and col: the four parts have a fixed sign by definition
-# (ext_cold > 0, ext_warm < 0, col_cold < 0, col_warm > 0), so a test against
-# 0 says nothing for them. Expected: null dCIT, ext, col close to 0, with
-# p > 0.05. If not, the method itself creates a trend, e.g. through the
-# richness imbalance (see 3b).
-test_null0_rc <- obs_null_rc %>%
-  filter(component %in% c("dCIT", "ext", "col")) %>%
-  group_by(dataset, variable, component) %>%
-  summarise(null = mean(null), .groups = "drop") %>%
-  group_by(variable, component) %>%
-  summarise(n_datasets = n(), mean_null = mean(null),
-            p_wilcox_vs0 = wilcox.test(null)$p.value, .groups = "drop")
-test_null0_rc %>% print(n = Inf)
+# ---- Parts: loss and gain of colder and warmer species ----
+# ext_cold = lost colder species, ext_warm = lost warmer species, col_cold = gained
+# colder species, col_warm = gained warmer species; they sum to delta CIT.
+# Plots without a persisting species have no partition (NA) and are left out.
+# Reading: the sign of each part is largely set by how the groups are defined
+# (losing a colder species tends to raise the CIT, gaining one tends to lower
+# it), so a bar above or below 0 is not a result in itself. The sign is not
+# guaranteed: a species is labelled against the baseline community curve, but
+# its contribution is averaged over species lists that differ from the
+# baseline list. Checked 2026-12-01: a part has the opposite sign in 3 to 18%
+# of the 3,022 plots with a partition, most often col_cold and col_warm; the
+# means over plots have the expected signs. What can be read is the balance:
+# which pair of opposite bars is larger, and the totals ext and col.
+parts_summary <- main_rc %>%
+  pivot_longer(all_of(c("dCIT", "ext", "col", "cold", "warm", part_levels)), names_to = "part") %>%
+  group_by(variable, part) %>%
+  group_modify(~ mean_ci(.x$value, .x$dataset)) %>%
+  ungroup() %>%
+  mutate(part = factor(part, levels = c("dCIT", "ext", "col", "cold", "warm", part_levels))) %>%
+  arrange(variable, part)
+print(parts_summary, n = Inf, width = Inf)
 
-# d) Rarefaction model (section 3b) vs observed. Per dataset means, same plots.
-#   mean_rare: the parts with equal numbers of losses and gains per dataset
-#   p_rare_vs0: is the warming still there? (dCIT, ext, col only, as in c)
-#   p_rare_vs_obs: does equalising richness change the result? (paired Wilcoxon)
-# Borderieux et al. report the thermophilization still present after
-# rarefaction (0.012 °C/yr); here: is mean_rare dCIT still > 0, and does the
-# split ext vs col keep its direction?
-obs_rare_rc <- ext_col_rc %>%
-  filter(version == "main") %>%
-  dplyr::select(plotID, dataset, variable, all_of(comp_cols)) %>%
-  pivot_longer(all_of(comp_cols), names_to = "component", values_to = "obs") %>%
-  inner_join(rare_mean_rc %>%
-               pivot_longer(all_of(comp_cols), names_to = "component", values_to = "rare"),
-             by = c("plotID", "variable", "component")) %>%
-  filter(!is.na(obs), !is.na(rare)) %>%
-  mutate(component = factor(component, levels = comp_cols))
+# Number of species behind each part (summed over plots), and per plot
+species_counts <- main_rc %>%
+  group_by(variable) %>%
+  summarise(across(c(n_lost_cold, n_lost_warm, n_gained_cold, n_gained_warm),
+                   list(total = ~ sum(.x, na.rm = TRUE), per_plot = ~ mean(.x, na.rm = TRUE))),
+            .groups = "drop")
+print(species_counts, width = Inf)
 
-test_rare_rc <- obs_rare_rc %>%
-  group_by(dataset, variable, component) %>%
-  summarise(obs = mean(obs), rare = mean(rare), .groups = "drop") %>%
-  group_by(variable, component) %>%
-  summarise(
-    n_datasets = n(),
-    mean_obs = mean(obs),
-    mean_rare = mean(rare),
-    p_rare_vs0 = if (cur_group()$component %in% c("dCIT", "ext", "col"))
-      wilcox.test(rare)$p.value else NA_real_,
-    p_rare_vs_obs = wilcox.test(rare, obs, paired = TRUE)$p.value,
-    .groups = "drop"
-  )
-test_rare_rc %>% print(n = Inf)
+# Figure: contribution of the four parts (bars) and the totals from losses, from
+# gains and delta CIT (points). Values as chosen by fig_value above: the plain
+# mean, or the model estimate with its 95% interval. Blue = colder species, red =
+# warmer species (named under each bar, so the figure does not rely on colour alone).
+part_colours <- c("Colder species" = "#2166AC", "Warmer species" = "#B2182B")
+bars <- parts_summary %>%
+  filter(part %in% part_levels) %>%
+  mutate(process = ifelse(grepl("^ext", part), "Species lost", "Species gained"),
+         process = factor(process, levels = c("Species lost", "Species gained")),
+         group = ifelse(grepl("cold$", part), "Colder species", "Warmer species"))
+totals <- parts_summary %>%
+  filter(part %in% c("ext", "col", "dCIT")) %>%
+  mutate(label = factor(c(ext = "Net of losses", col = "Net of gains", dCIT = "Delta CIT")[as.character(part)],
+                        levels = c("Net of losses", "Net of gains", "Delta CIT")))
+stopifnot(fig_value %in% c("mean", "est"))
+with_ci <- fig_value == "est"
+p_parts <- ggplot(bars, aes(group, .data[[fig_value]], fill = group)) +
+  geom_col(width = 0.6) +
+  { if (with_ci) geom_errorbar(aes(ymin = lo, ymax = hi), width = 0.15, colour = "grey20") } +
+  geom_hline(yintercept = 0, colour = "grey20") +
+  facet_grid(variable ~ process) +
+  scale_fill_manual(values = part_colours, name = NULL) +
+  labs(x = NULL, y = "Contribution to the change in CIT (°C per decade)") +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(),
+        legend.position = "none")
+p_totals <- ggplot(totals, aes(label, .data[[fig_value]])) +
+  geom_hline(yintercept = 0, colour = "grey20") +
+  { if (with_ci) geom_linerange(aes(ymin = lo, ymax = hi), colour = "black") } +
+  geom_point(colour = "black", size = 2) +
+  facet_grid(variable ~ .) +
+  labs(x = NULL, y = "°C per decade") +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank())
+print(p_parts)
+print(p_totals)
 
-# e) Rarefied observed (3b) vs rarefied null (3c): the same tests as a) and b),
-# with richness change removed. Clean test for ext and col under equal losses
-# and gains. Plus the rarefied null against 0 (as c): if the null ext / col
-# bias came from the richness imbalance, it should be ~0 here.
-rare_obs_null_rc <- rare_mean_rc %>%
-  left_join(plot_info %>% dplyr::select(plotID, dataset), by = "plotID") %>%
-  pivot_longer(all_of(comp_cols), names_to = "component", values_to = "obs") %>%
-  inner_join(rare_null_mean_rc %>%
-               pivot_longer(all_of(comp_cols), names_to = "component", values_to = "null"),
-             by = c("plotID", "variable", "component")) %>%
-  filter(!is.na(obs), !is.na(null)) %>%
-  mutate(component = factor(component, levels = comp_cols))
+# Figure: the four parts and their balance in one figure. Bars = contribution
+# of colder and warmer species; black point = their sum ("Net": net of
+# losses in the left panels, net of gains in the right panels). All values are
+# the model estimate (est) with its 95% interval (lo, hi), whatever fig_value.
+# Why the net is shown: the two bars of a panel point in opposite
+# directions (for the means over plots; not in every single plot), so the question is which one is longer. Their intervals cannot
+# answer that (the two parts come from the same plots and are not
+# independent); the interval of the net can: if it excludes 0, one bar is
+# longer than the other.
+net_levels <- c("Colder species", "Warmer species", "Net")
+bars_net <- bind_rows(
+  bars %>% dplyr::select(variable, process, group, est, lo, hi),
+  totals %>%
+    filter(part %in% c("ext", "col")) %>%
+    transmute(variable,
+              process = factor(ifelse(part == "ext", "Species lost", "Species gained"),
+                               levels = c("Species lost", "Species gained")),
+              group = "Net", est, lo, hi)
+) %>%
+  mutate(group = factor(group, levels = net_levels))
+p_parts_net <- ggplot(bars_net, aes(group, est)) +
+  geom_col(data = filter(bars_net, group != "Net"), aes(fill = group), width = 0.6) +
+  geom_errorbar(data = filter(bars_net, group != "Net"), aes(ymin = lo, ymax = hi),
+                width = 0.15, colour = "grey20") +
+  geom_pointrange(data = filter(bars_net, group == "Net"), aes(ymin = lo, ymax = hi),
+                  colour = "black", size = 0.45) +
+  geom_hline(yintercept = 0, colour = "grey20") +
+  facet_grid(variable ~ process) +
+  scale_x_discrete(limits = net_levels) +
+  scale_fill_manual(values = part_colours, guide = "none") +
+  labs(x = NULL, y = "Contribution to the change in CIT (°C per decade)") +
+  theme_bw() +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank())
+print(p_parts_net)
 
-test_rare_dataset_rc <- rare_obs_null_rc %>%
-  group_by(dataset, variable, component) %>%
-  summarise(obs = mean(obs), null = mean(null), .groups = "drop") %>%
-  group_by(variable, component) %>%
-  summarise(
-    n_datasets = n(),
-    mean_rare_obs = mean(obs),
-    mean_rare_null = mean(null),
-    p_wilcox = wilcox.test(obs, null, paired = TRUE)$p.value,
-    p_null_vs0 = if (cur_group()$component %in% c("dCIT", "ext", "col"))
-      wilcox.test(null)$p.value else NA_real_,
-    .groups = "drop"
-  )
-
-test_rare_plot_rc <- rare_obs_null_rc %>%
-  group_by(variable, component) %>%
-  group_modify(function(d, key) {
-    m <- lmer(I(obs - null) ~ 1 + (1 | dataset), data = d)
-    ci <- confint(m, parm = "(Intercept)", method = "Wald")
-    tibble(n_plots = nrow(d), mean_rare_obs = mean(d$obs), mean_rare_null = mean(d$null),
-           diff = fixef(m)[[1]], diff_lo = ci[1], diff_hi = ci[2])
-  }) %>%
+# ---- Figure in the style of De Frenne et al. (2013, PNAS, Fig. 2) ----
+#   A  mean delta CIT over all plots, per variable
+#   B  mean delta CIT per dataset (their "study region"), sorted
+#   C  shift of colder and of warmer species:
+#        cold = ext_cold + col_cold (loss and gain of colder species)
+#        warm = ext_warm + col_warm (loss and gain of warmer species)
+#      cold + warm = delta CIT. As in their Fig. 2C, a positive value means
+#      warming: fewer colder species (cold > 0) or more warmer species
+#      species (warm > 0).
+# Points are plain means over plots, as in De Frenne et al.
+# Error bars are NOT theirs. Theirs show the uncertainty of the species'
+# temperature preferences (500 resampled preferences), with the plots fixed.
+# Here the curves are fixed and the bars show the uncertainty from which plots
+# were sampled:
+#   A, C  95% interval of the plain mean from a cluster bootstrap: the 76
+#         datasets are resampled with replacement (all plots of a drawn dataset
+#         together), n_boot times; 2.5th and 97.5th percentile of the means.
+#         It keeps the plain mean as the estimate and still respects that
+#         plots of one dataset are not independent.
+#   B     95% confidence interval of the dataset mean (t distribution over its
+#         plots); no interval for datasets with fewer than 3 plots.
+# C uses the plots with a partition (plots without a persisting species left out).
+# n_boot: checked 2026-11-18 by repeating the whole bootstrap 30 times. With 2,000
+# resamples an interval end varies by about 0.001-0.002 °C per decade between
+# repeats (SD), with 10,000 by about 0.0005. That matters only where an end
+# lies that close to 0 (BIO6 delta CIT, lower end about +0.001).
+n_boot <- 10000
+cluster_ci <- function(y, dataset) {
+  ok <- !is.na(y)
+  s <- tapply(y[ok], dataset[ok], sum)   # sum per dataset
+  n <- tapply(y[ok], dataset[ok], length) # plots per dataset
+  b <- replicate(n_boot, {
+    i <- sample.int(length(s), replace = TRUE)
+    sum(s[i]) / sum(n[i])
+  })
+  tibble(n_plots = sum(ok), n_datasets = length(s), mean = mean(y[ok]),
+         lo = unname(quantile(b, 0.025)), hi = unname(quantile(b, 0.975)))
+}
+shift_rc <- main_rc %>%
+  transmute(plotID, dataset, variable, dCIT,
+            cold = ext_cold + col_cold, warm = ext_warm + col_warm)
+set.seed(16)
+df_overall <- shift_rc %>%
+  pivot_longer(c(dCIT, cold, warm), names_to = "quantity") %>%
+  group_by(variable, quantity) %>%
+  group_modify(~ cluster_ci(.x$value, .x$dataset)) %>%
   ungroup()
+print(df_overall, width = Inf)
 
-test_rare_dataset_rc %>% print(n = Inf)
-test_rare_plot_rc %>% print(n = Inf)
+df_dataset <- shift_rc %>%
+  group_by(variable, dataset) %>%
+  summarise(n_plots = n(), mean = mean(dCIT), sd = sd(dCIT), .groups = "drop") %>%
+  mutate(half = ifelse(n_plots >= 3, qt(0.975, n_plots - 1) * sd / sqrt(n_plots), NA_real_),
+         lo = mean - half, hi = mean + half) %>%
+  dplyr::select(-half)
+# Datasets with a mean above / below 0 whose interval excludes 0, per variable
+df_dataset %>%
+  group_by(variable) %>%
+  summarise(n_datasets = n(), warming = sum(lo > 0, na.rm = TRUE),
+            cooling = sum(hi < 0, na.rm = TRUE),
+            unclear = sum(lo <= 0 & hi >= 0, na.rm = TRUE), no_interval = sum(is.na(lo)))
 
-# f) Which datasets drive the plot-level means? Plot-level means weight each
-# plot equally, so large datasets dominate; dataset-level tests weight each
-# dataset equally (checked 2026-11-09: BIO5 col +0.028 at plot level but
-# -0.012 at dataset level). Per dataset: number of plots, mean observed and
-# null part, and its share of the plot-level sum of (observed - null), i.e.
-# how much of the plot-level excess over the null comes from that dataset.
-# Shown for dCIT, ext and col; the top 10 datasets by absolute share.
-dataset_drivers_rc <- obs_null_rc %>%
-  filter(component %in% c("dCIT", "ext", "col")) %>%
-  group_by(variable, component, dataset) %>%
-  summarise(n_plots = n(), mean_obs = mean(obs), mean_null = mean(null),
-            sum_diff = sum(obs - null), .groups = "drop") %>%
-  group_by(variable, component) %>%
-  mutate(share_of_excess = sum_diff / sum(sum_diff),
-         share_of_plots = n_plots / sum(n_plots)) %>%
-  ungroup()
+theme_df <- theme_bw() +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(),
+        plot.title = element_text(size = 10, face = "bold"))
+p_df_a <- ggplot(filter(df_overall, quantity == "dCIT"), aes(variable, mean)) +
+  geom_hline(yintercept = 0, linetype = 2, colour = "grey20") +
+  geom_pointrange(aes(ymin = lo, ymax = hi), colour = "black", size = 0.4) +
+  labs(x = NULL, y = "Delta CIT (°C per decade)", title = "A") +
+  theme_df
+p_df_c <- ggplot(filter(df_overall, quantity != "dCIT") %>%
+                   mutate(group = ifelse(quantity == "cold", "Colder species", "Warmer species")),
+                 aes(variable, mean, colour = group)) +
+  geom_hline(yintercept = 0, linetype = 2, colour = "grey20") +
+  geom_pointrange(aes(ymin = lo, ymax = hi), position = position_dodge(width = 0.5), size = 0.4) +
+  scale_colour_manual(values = part_colours, name = "Shift of species") +
+  labs(x = NULL, y = "Contribution to delta CIT (°C per decade)", title = "C") +
+  theme_df +
+  theme(legend.position = "bottom", legend.direction = "vertical")
+# B: one panel per variable, each with its own order of the datasets. The x axis
+# is cut at +- 1 °C per decade; intervals reaching further are clipped.
+p_df_b <- lapply(c(BIO5 = "BIO5", BIO6 = "BIO6"), function(v) {
+  d <- df_dataset %>%
+    filter(variable == v) %>%
+    mutate(dataset = reorder(dataset, -mean))
+  ggplot(d, aes(mean, dataset)) +
+    geom_vline(xintercept = 0, linetype = 2, colour = "grey20") +
+    geom_linerange(aes(xmin = lo, xmax = hi), colour = "grey40", na.rm = TRUE) +
+    geom_point(colour = "black", size = 1.2) +
+    coord_cartesian(xlim = c(-1, 1)) +
+    labs(x = "Delta CIT (°C per decade)", y = NULL,
+         title = paste0(if (v == "BIO5") "B  " else "", v)) +
+    theme_bw() +
+    theme(panel.grid.minor = element_blank(), panel.grid.major.y = element_blank(),
+          axis.text.y = element_text(size = 5.5),
+          plot.title = element_text(size = 10, face = "bold"))
+})
+p_defrenne <- cowplot::plot_grid(
+  cowplot::plot_grid(p_df_a, p_df_c, ncol = 1, rel_heights = c(1, 1.35)),
+  p_df_b$BIO5, p_df_b$BIO6, nrow = 1, rel_widths = c(0.9, 1, 1)
+)
+print(p_defrenne)
 
-dataset_drivers_rc %>%
-  group_by(variable, component) %>%
-  slice_max(abs(sum_diff), n = 10) %>%
-  dplyr::select(-sum_diff) %>%
-  print(n = Inf)
+# ---- Plots with a delta CIT but no partition ----
+# In these plots no species is shared between the baseline and the resurvey
+# (complete turnover of the species with a curve). The partition needs at least
+# one persisting species as its reference, so the four parts are NA; delta CIT
+# itself is defined and these plots are part of the main delta CIT.
+# Complete turnover in plots with few species can be real, or the plot was not
+# relocated exactly: check that the conclusions do not depend on them.
+no_part <- main_rc %>%
+  filter(variable == "BIO5", is.na(ext_cold)) %>%
+  pull(plotID)
+# Plot coordinates (forestREplot plot data; EU_082 latitude and longitude are
+# swapped in v3.1, corrected as in script 07)
+load("I:/DATA/input/forestREplot/version3.1/plot.data_forestREplot_V3.1.RData") # plot_data
+plot_xy <- plot_data[grepl("^EU_", plot_data$plotID), c("plotID", "latitude", "longitude")]
+i82 <- grepl("^EU_082_", plot_xy$plotID)
+plot_xy[i82, c("latitude", "longitude")] <- plot_xy[i82, c("longitude", "latitude")]
 
-save(ext_col_rc, null_runs_rc, obs_null_rc, test_dataset_rc, test_plot_rc,
-     test_null0_rc, rare_runs_rc, obs_rare_rc, test_rare_rc,
-     rare_null_runs_rc, rare_obs_null_rc, test_rare_dataset_rc, test_rare_plot_rc,
-     dataset_drivers_rc,
+# One row per plot: survey years, number of species with a curve in the
+# baseline (n_species_b) and the resurvey (n_species_e), number in both
+# (n_shared, 0 by definition here), and delta CIT (°C per decade)
+no_part_plots <- occ %>%
+  filter(plotID %in% no_part) %>%
+  group_by(plotID, dataset) %>%
+  summarise(n_species_b = sum(o_b), n_species_e = sum(o_e),
+            n_shared = sum(o_b == 1 & o_e == 1), .groups = "drop") %>%
+  inner_join(dplyr::select(survey_pairs, plotID, year_b, year_e), by = "plotID") %>%
+  inner_join(main_rc %>%
+               dplyr::select(plotID, variable, dCIT) %>%
+               pivot_wider(names_from = variable, values_from = dCIT, names_prefix = "dCIT_"),
+             by = "plotID") %>%
+  inner_join(plot_xy, by = "plotID") %>%
+  arrange(dataset, plotID)
+print(no_part_plots, n = Inf, width = Inf)
+no_part_plots %>% count(dataset, name = "n_plots")
+
+# Mean delta CIT with and without these plots (plain mean over plots)
+main_rc %>%
+  group_by(variable) %>%
+  summarise(n_all = n(), mean_all = mean(dCIT), sd_all = sd(dCIT),
+            n_without = sum(!plotID %in% no_part),
+            mean_without = mean(dCIT[!plotID %in% no_part]),
+            sd_without = sd(dCIT[!plotID %in% no_part]))
+
+# Map: red = plots without a partition, grey = all other plots with a survey
+# pair. Label = dataset, with the number of such plots if more than one.
+map_xy <- plot_xy %>% filter(plotID %in% main_rc$plotID)
+map_lab <- no_part_plots %>%
+  group_by(dataset) %>%
+  summarise(longitude = mean(longitude), latitude = mean(latitude), n = n(), .groups = "drop") %>%
+  mutate(label = ifelse(n > 1, sprintf("%s (%d)", dataset, n), dataset))
+# Datasets less than 1.5 degrees apart share one label, so labels do not overlap
+map_lab <- map_lab %>%
+  mutate(grp = if (n() > 1) cutree(hclust(dist(cbind(longitude, latitude))), h = 1.5) else 1L) %>%
+  group_by(grp) %>%
+  summarise(longitude = mean(longitude), latitude = mean(latitude),
+            label = paste(label, collapse = ", "), .groups = "drop")
+p_map <- ggplot() +
+  geom_polygon(data = map_data("world"), aes(long, lat, group = group),
+               fill = "grey96", colour = "grey75", linewidth = 0.2) +
+  geom_point(data = map_xy, aes(longitude, latitude), colour = "grey60", size = 0.5, alpha = 0.5) +
+  geom_point(data = no_part_plots, aes(longitude, latitude), colour = "white", size = 3.2) +
+  geom_point(data = no_part_plots, aes(longitude, latitude), colour = "#B2182B", size = 2.2) +
+  # ggrepel keeps the labels apart; without it labels of nearby datasets can overlap
+  (if (requireNamespace("ggrepel", quietly = TRUE)) {
+    ggrepel::geom_text_repel(data = map_lab, aes(longitude, latitude, label = label), size = 2.8,
+                             colour = "grey15", min.segment.length = 0, box.padding = 0.5, seed = 1)
+  } else {
+    geom_text(data = map_lab, aes(longitude, latitude, label = label), size = 2.8,
+              colour = "grey15", vjust = -1.1)
+  }) +
+  coord_quickmap(xlim = range(map_xy$longitude) + c(-2, 2), ylim = range(map_xy$latitude) + c(-2, 2),
+                 expand = FALSE) +
+  labs(x = NULL, y = NULL) +
+  theme_bw() +
+  theme(panel.grid = element_line(colour = "grey92"))
+print(p_map)
+
+# ---- Save figures (PNG) and tables (one xlsx, with a sheet of definitions) ----
+if (!is.null(fig_dir)) {
+  stopifnot(dir.exists(fig_dir))
+  ggsave(file.path(fig_dir, paste0("DeltaCIT_distribution", method_tag, ".png")), p_dcit,
+         width = 18, height = 9, units = "cm", dpi = 300)
+  ggsave(file.path(fig_dir, paste0("DeltaCIT_parts_", fig_value, method_tag, ".png")), p_parts,
+         width = 14, height = 12, units = "cm", dpi = 300)
+  ggsave(file.path(fig_dir, paste0("DeltaCIT_totals_", fig_value, method_tag, ".png")), p_totals,
+         width = 10, height = 12, units = "cm", dpi = 300)
+  ggsave(file.path(fig_dir, paste0("DeltaCIT_parts_net_est", method_tag, ".png")), p_parts_net,
+         width = 16, height = 12, units = "cm", dpi = 300)
+  ggsave(file.path(fig_dir, paste0("DeltaCIT_overview_DeFrenneStyle", method_tag, ".png")), p_defrenne,
+         width = 24, height = 24, units = "cm", dpi = 300)
+  ggsave(file.path(fig_dir, paste0("DeltaCIT_plots_without_partition_map", method_tag, ".png")), p_map,
+         width = 17, height = 15, units = "cm", dpi = 300)
+
+  definitions <- tibble::tribble(
+    ~sheet, ~column, ~definition,
+    "All", "general", "Main analysis: CIT = mean of the product of the SDM response curves of the species present (script 07). All species included. A lost or gained species is called colder if its thermal preference lies below the plot's baseline CIT and warmer if it lies above (decided per plot and per variable from the whole response curve, so the same species can be colder in one plot and warmer in another). One survey pair per plot (baseline b, resurvey e). All values in degrees C per decade.",
+    "Delta_CIT", "variable", "BIO5 = microclimate maximum temperature of the warmest month; BIO6 = microclimate minimum temperature of the coldest month.",
+    "Delta_CIT", "n_plots", "Number of plots with a survey pair.",
+    "Delta_CIT", "mean", "Plain mean of delta CIT over plots; every plot counts the same. Delta CIT of a plot = (CIT resurvey - CIT baseline) / (years between surveys / 10).",
+    "Delta_CIT", "est", "Estimate of the mean from an intercept-only mixed model with dataset as random intercept (plots of one dataset are not independent). Supplement.",
+    "Delta_CIT", "lo, hi", "95% Wald confidence interval of est. An interval that includes 0 = not significantly different from 0 at the 5% level.",
+    "Delta_CIT", "median, sd", "Median and standard deviation of delta CIT over plots.",
+    "Delta_CIT", "share_warming", "Share of plots with delta CIT > 0.",
+    "Parts", "part", "dCIT = delta CIT; ext = contribution of species lost; col = contribution of species gained (ext + col = dCIT); cold = ext_cold + col_cold = loss and gain of colder species; warm = ext_warm + col_warm = loss and gain of warmer species (cold + warm = dCIT); ext_cold / ext_warm = lost colder / warmer species; col_cold / col_warm = gained colder / warmer species (ext = ext_cold + ext_warm; col = col_cold + col_warm). Shapley decomposition, script 08.",
+    "Parts", "n_plots", "Plots with a value. Parts are missing for plots without a persisting species (sheet Plots_no_partition).",
+    "Parts", "mean, est, lo, hi", "As in sheet Delta_CIT, for each part.",
+    "Parts", "note", "The sign of ext_cold (usually > 0), ext_warm (usually < 0), col_cold (usually < 0) and col_warm (usually > 0) is largely set by how the groups are defined: losing a colder species tends to raise the CIT, gaining one tends to lower it. The sign is not guaranteed in a single plot, because a species is labelled against the baseline community curve, whereas its contribution is averaged over species lists that differ from the baseline list (opposite sign in 3 to 18% of plots, depending on part and variable). A part above or below 0 is therefore not a result in itself; compare opposite parts, or parts between plots.",
+    "Species_counts", "n_*_total", "Number of species occurrences lost or gained, summed over plots, by colder / warmer label (label specific to the variable).",
+    "Species_counts", "n_*_per_plot", "The same, mean per plot.",
+    "Overall_bootstrap", "quantity", "dCIT = delta CIT; cold = ext_cold + col_cold (loss and gain of colder species; positive = fewer colder species); warm = ext_warm + col_warm (loss and gain of warmer species; positive = more warmer species). cold + warm = dCIT.",
+    "Overall_bootstrap", "mean", "Plain mean over plots.",
+    "Overall_bootstrap", "lo, hi", "95% interval of the plain mean from a cluster bootstrap: datasets resampled with replacement (all plots of a drawn dataset together), 10,000 times; 2.5th and 97.5th percentile of the resampled means.",
+    "Overall_bootstrap", "n_plots, n_datasets", "Plots and datasets with a value (cold and warm are missing for plots without a persisting species).",
+    "Per_dataset", "mean, sd", "Mean and standard deviation of delta CIT over the plots of the dataset.",
+    "Per_dataset", "lo, hi", "95% confidence interval of the dataset mean (t distribution over its plots); empty for datasets with fewer than 3 plots.",
+    "Plots_no_partition", "general", "Plots with a delta CIT but no partition: no species with a curve is shared between baseline and resurvey.",
+    "Plots_no_partition", "n_species_b, n_species_e, n_shared", "Number of species with a curve in the baseline, in the resurvey, and in both.",
+    "Plots_no_partition", "year_b, year_e", "Year of the baseline and of the resurvey.",
+    "Plots_no_partition", "dCIT_BIO5, dCIT_BIO6", "Delta CIT of the plot (degrees C per decade).",
+    "Plots_no_partition", "latitude, longitude", "Plot coordinates (degrees, WGS84; forestREplot v3.1)."
+  )
+  writexl::write_xlsx(
+    list(Definitions = definitions, Delta_CIT = dcit_summary, Parts = parts_summary,
+         Species_counts = species_counts, Overall_bootstrap = df_overall,
+         Per_dataset = df_dataset, Plots_no_partition = no_part_plots),
+    file.path(fig_dir, paste0("DeltaCIT_tables", method_tag, ".xlsx"))
+  )
+}
+
+####################################################################################
+################################   4. Save   #######################################
+####################################################################################
+# ext_col_rc: one row per plot x variable x version, in °C per decade:
+#   dCIT = change of the main CIT; ext + col = dCIT;
+#   ext = ext_cold + ext_warm; col = col_cold + col_warm.
+# The sign of the four parts is largely set by how the groups are defined
+# (usually ext_cold > 0, ext_warm < 0, col_cold < 0, col_warm > 0 for the
+# plot's own labels; not guaranteed, opposite sign in 3 to 18% of plots), so
+# their size alone does not show a thermal signal. Compare them between plots
+# (e.g. against the microrefugia indices), or with the null model of the
+# optional script 08b.
+# cold_cut, spike: the species left out in versions excl_cold_cut / excl_spike.
+save(ext_col_rc, cold_cut, spike, dcit_summary, parts_summary, species_counts, no_part_plots,
+     df_overall, df_dataset,
      file = paste0("I:/DATA/output/CIT/ExtCol_partition_SDMresponse_BIO5_BIO6", method_tag, ".RData"))

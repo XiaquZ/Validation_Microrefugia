@@ -10,26 +10,28 @@ library(tidyr)
 #                     until 2026-11-16, then with k chosen by interval coverage)
 #   geomean_floor     geometric mean of the curves (k = 1)
 # Run after script 07. This script reads its saved results; no SDMs are refitted.
-input_file <- "I:/DATA/output/CIT/CIT_SDMresponse_BIO5_BIO6_RawBG_Product.RData"
-interval_file <- "I:/DATA/output/CIT/CIT_change_boot1000_SDMniche_BIO5_BIO6.RData"
-output_prefix <- "I:/DATA/output/CIT/CIT_MethodComparison_RawBG_Product"
-min_species <- 3
+# min_species: taken from script 07 when this script is sourced from it (or
+# when it is still in the session); 3 (main) otherwise. As in script 07, a
+# minimum other than 3 adds "_minSp<n>" to the input and output names.
+min_species <- if (exists("min_species")) min_species else 3
+out_tag <- paste0("_RawBG_Product", if (min_species != 3) paste0("_minSp", min_species))
+input_file <- paste0("I:/DATA/output/CIT/CIT_SDMresponse_BIO5_BIO6", out_tag, ".RData")
+output_prefix <- paste0("I:/DATA/output/CIT/CIT_MethodComparison", out_tag)
 interval_mass <- 0.9 # descriptive distribution interval, not calibrated uncertainty
 edge_zone <- 1
 save_community_curves <- FALSE # TRUE can produce a large file
 k_sens <- c(BIO5 = 5, BIO6 = 5) # tempering of the k5_floor sensitivity check
 
-read_comparison_inputs <- function(input_file, interval_file) {
+read_comparison_inputs <- function(input_file) {
   e <- new.env(parent = emptyenv())
-  z <- new.env(parent = emptyenv())
-  if (!all(file.exists(c(input_file, interval_file))))
+  if (!file.exists(input_file))
     stop("Missing input: run script 07 (section 2) first")
   load(input_file, envir = e)
-  load(interval_file, envir = z)
-  required <- c("log_curves_nofloor", "t_grid", "support_curves", "plot_species", "not_monitored")
+  required <- c("log_curves_nofloor", "t_grid", "support_curves", "plot_species", "not_monitored",
+                "survey_pairs")
   if (!all(vapply(required, exists, logical(1), envir = e, inherits = FALSE)))
     stop("Input is not the output of the current script 07")
-  list(current = e, intervals = z$cit_change)
+  list(current = e, intervals = e$survey_pairs)
 }
 
 method_settings <- function(v, k_sens) {
@@ -94,7 +96,7 @@ compare_surveys <- function(d, L, grid, support, k_sens, layer,
   list(summary = bind_rows(summaries), curves = bind_rows(curves))
 }
 
-# Same chosen intervals as the earlier analysis; remove species unmonitored in
+# The survey pair per plot of script 07 (survey_pairs); remove species unmonitored in
 # the opposite survey BEFORE estimating either endpoint, identically for methods.
 compare_intervals <- function(intervals, pres, not_monitored, L, grid, support,
                               k_sens, min_species = 3) {
@@ -152,7 +154,7 @@ summarise_contrasts <- function(d, groups) {
     sign_reversal_fraction = mean(reference * alternative < 0), .groups = "drop")
 }
 
-inputs <- read_comparison_inputs(input_file, interval_file)
+inputs <- read_comparison_inputs(input_file)
 e <- inputs$current
 survey_all <- compare_surveys(e$plot_species, e$log_curves_nofloor, e$t_grid, e$support_curves,
                               k_sens, "herb_shrub", min_species, save_community_curves)
@@ -168,7 +170,7 @@ delta_contrasts <- paired_contrasts(interval_comparison, c("plotID", "variable")
 survey_summary <- summarise_contrasts(survey_contrasts, c("variable", "layer"))
 delta_summary <- summarise_contrasts(delta_contrasts, "variable")
 comparison_settings <- list(k_sens = k_sens, reference = "product_floor (main of script 07)",
-  curve_file = input_file, interval_file = interval_file, interval_mass = interval_mass,
+  curve_file = input_file, intervals = "survey_pairs of script 07", interval_mass = interval_mass,
   min_species = min_species, boundary = "constant", edge_zone = edge_zone,
   methods = method_settings(names(e$t_grid)[1], k_sens)$method,
   note = "Same curves, grid and species for all methods; each contrast = alternative - product_floor")
