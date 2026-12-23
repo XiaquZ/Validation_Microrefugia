@@ -14,6 +14,7 @@ library(future.apply)
 #     Primary model, per variable (BIO5, BIO6) and per response (delta CIT and
 #     its four Shapley parts):
 #       dCIT ~ W * R + I(W^2) + dC + U + log(n_years) + (1 | dataset)
+#     (since 2026-12-18 with four soil and light terms: see change 7 below)
 #     - W  : macroclimate warming at the plot over its own survey interval, from
 #            E-OBS: slope of the annual BIO5 / BIO6 on year, °C per decade.
 #            Baselines before 1950 (start of E-OBS) start at 1950 (flagged).
@@ -48,12 +49,29 @@ library(future.apply)
 #        2013) added as alternative to the difference in percentage points per
 #        decade. New settings canopy_measure and out_tag; changes in section 2
 #        (canopy), in prep() (unit of dCc) and in section 6 (file names).
+#        (out_tag: see also change 7.)
 #        With canopy_measure = "difference" and out_tag = "" the results and
 #        file names are those of the original script.
 #     5. (2026-12-16) Printing of res_A and res_B (sections 4 and 5): the original
 #        print() of res_A stopped with an error. No effect on the results.
 #     6. (2026-12-16) Settings: paths of the E-OBS files filled in (version 34.0e,
 #        downloaded with 09b_v2_Download_EOBS.R).
+#     7. (2026-12-18) Soil and light terms in the model (decision of 2026-12-18:
+#        the model with these terms is the main model). Four terms are added:
+#        change per decade in the mean EIVE 1.5 indicator value of the
+#        understorey for moisture (dM), nitrogen (dN), soil reaction (dR) and
+#        light (dL), each per SD. Model:
+#          dCIT ~ W * R + I(W^2) + dC + U + log(n_years) + dM + dN + dR + dL
+#                 + (1 | dataset)
+#        The indicator values per survey are made in 09c_v2 (run it before this
+#        script). New settings eive_file, eive_terms, min_eive_species; changes
+#        in section 2 (eive_change), section 3 (model_data, prep(), form()),
+#        section 4 (collinearity, Matern formula), section 5 (reference model)
+#        and section 6 (objects saved). With eive_terms <- character(0) the
+#        model is the original one of 2026-12-07 (then also set out_tag).
+#        (2026-12-21) out_tag is "_EIVE15" for the main run, so the saved files
+#        are named ..._RawBG_Product_v2_EIVE15.* (before: no out_tag).
+#   Order of the scripts: 09a_v2 -> 09b_v2 -> 09c_v2 -> this script (09_v2) -> 09d_v2.
 ####################################################################################
 
 cit_dir    <- "I:/DATA/output/CIT/"
@@ -139,9 +157,27 @@ index_types <- c(MF_average_plot = "climate",  # mean of the five indices below
 #               relative change per decade).
 # For the alternative, also change out_tag so that the main output is kept.
 canopy_measure <- "difference"
-out_tag <- "" # e.g. "_CanopyLogRatio"; added to the names of the saved files
+### CHANGED (XZ 2026-12-21), change 7: the main output is named after the EIVE
+### version of the model. Before: out_tag <- ""
+# out_tag is added to the names of the three saved files. "_EIVE15" = main model
+# (with the EIVE 1.5 terms). Other runs, e.g. "_EIVE15_CanopyLogRatio" or
+# "_NoEIVE" (with eive_terms <- character(0)). Use the same out_tag in 09d_v2.
+out_tag <- "_EIVE15"
 stopifnot(canopy_measure %in% c("difference", "log_ratio"))
 dC_unit <- if (canopy_measure == "log_ratio") 0.1 else 10
+### END CHANGE
+### CHANGED (XZ 2026-12-18), change 7: soil and light terms from EIVE 1.5 (new).
+# Mean indicator value (0-10) of the understorey species per survey (09c_v2):
+# columns sample, n_eive, EIVE_M, EIVE_N, EIVE_R, EIVE_L.
+eive_file <- file.path(cit_dir, paste0("Step3_Input_EIVE_PerSurvey", method_tag, "_EIVE15.csv"))
+# Terms in the model: change per decade in the mean value for moisture (dM),
+# nitrogen (dN), soil reaction (dR) and light (dL).
+# character(0) = no such terms: the original model of 2026-12-07 (sensitivity;
+# then set out_tag, e.g. "_NoEIVE", so that the main output is kept).
+eive_terms <- c("dM", "dN", "dR", "dL")
+stopifnot(all(eive_terms %in% c("dM", "dN", "dR", "dL")))
+# A survey with fewer species with EIVE values than this gets no value
+min_eive_species <- 5
 ### END CHANGE
 vif_max <- 5
 r_max   <- 0.7
@@ -289,6 +325,23 @@ canopy <- pairs_all %>%
   ### END CHANGE
   distinct(plotID, sample_b, sample_e, .keep_all = TRUE)
 
+### CHANGED (XZ 2026-12-18), change 7: change in the EIVE values per decade (new).
+# (value at the resurvey - value at the baseline) / decades, as for the canopy.
+eive <- read.csv(eive_file)
+stopifnot(all(c("sample", "n_eive", "EIVE_M", "EIVE_N", "EIVE_R", "EIVE_L") %in% names(eive)),
+          !anyDuplicated(eive$sample))
+eive[eive$n_eive < min_eive_species, c("EIVE_M", "EIVE_N", "EIVE_R", "EIVE_L")] <- NA
+eive <- eive[, c("sample", "EIVE_M", "EIVE_N", "EIVE_R", "EIVE_L")]
+eive_change <- pairs_all %>%
+  distinct(plotID, sample_b, sample_e, n_years) %>%
+  left_join(rename_with(eive, ~ paste0(.x, "_b"), -sample), by = c("sample_b" = "sample")) %>%
+  left_join(rename_with(eive, ~ paste0(.x, "_e"), -sample), by = c("sample_e" = "sample")) %>%
+  mutate(dM = (EIVE_M_e - EIVE_M_b) / (n_years / 10), dN = (EIVE_N_e - EIVE_N_b) / (n_years / 10),
+         dR = (EIVE_R_e - EIVE_R_b) / (n_years / 10), dL = (EIVE_L_e - EIVE_L_b) / (n_years / 10)) %>%
+  distinct(plotID, sample_b, sample_e, .keep_all = TRUE) %>%
+  dplyr::select(plotID, sample_b, sample_e, dM, dN, dR, dL)
+### END CHANGE
+
 refugia <- read.csv(refugia_file)
 stopifnot(main_index %in% names(refugia), all(names(index_types) %in% names(refugia)))
 stopifnot(all(unlist(refugia[names(index_types)]) >= 0 & unlist(refugia[names(index_types)]) <= 1,
@@ -310,6 +363,9 @@ model_data <- cit_change_all %>%
   left_join(parts, by = c("set", "plotID", "variable")) %>%
   left_join(dplyr::select(canopy, plotID, sample_b, sample_e, dC_dec),
             by = c("plotID", "sample_b", "sample_e")) %>%
+  ### CHANGED (XZ 2026-12-18), change 7: EIVE terms joined (new line).
+  left_join(eive_change, by = c("plotID", "sample_b", "sample_e")) %>%
+  ### END CHANGE
   left_join(warming %>% dplyr::select(plotID, year_b, year_e, start_before_eobs, W_BIO5, W_BIO6),
             by = c("plotID", "year_b", "year_e")) %>%
   mutate(W = ifelse(variable == "BIO5", W_BIO5, W_BIO6)) %>%
@@ -319,8 +375,13 @@ model_data <- cit_change_all %>%
 # Plots lost through missing canopy cover, warming or main index
 model_data %>%
   group_by(set, variable) %>%
+  ### CHANGED (XZ 2026-12-18), change 7: no_eive added. Original:
+  ###   summarise(n_analysis_set = n(), no_canopy = sum(is.na(dC_dec)), no_W = sum(is.na(W)),
+  ###             no_index = sum(is.na(.data[[main_index]])), .groups = "drop")
   summarise(n_analysis_set = n(), no_canopy = sum(is.na(dC_dec)), no_W = sum(is.na(W)),
-            no_index = sum(is.na(.data[[main_index]])), .groups = "drop")
+            no_index = sum(is.na(.data[[main_index]])),
+            no_eive = sum(is.na(dM) | is.na(dN) | is.na(dR) | is.na(dL)), .groups = "drop")
+  ### END CHANGE
 # Do plots without canopy data differ in the main index? (dataset and R)
 model_data %>%
   filter(set == "min3", variable == "BIO5") %>%
@@ -332,6 +393,13 @@ model_data %>%
 # 10 percentage points per decade; W in °C per decade.
 prep <- function(d, index) {
   d <- d %>% filter(!is.na(dC_dec), !is.na(W), !is.na(.data[[index]]))
+  ### CHANGED (XZ 2026-12-18), change 7: EIVE terms (new lines). Plots without a
+  ### value are left out; each term is centred and divided by its SD (suffix _s),
+  ### so its effect is per SD of the term.
+  if (length(eive_terms)) d <- d %>%
+      filter(if_all(all_of(eive_terms), ~ !is.na(.x))) %>%
+      mutate(across(all_of(eive_terms), ~ (.x - mean(.x)) / sd(.x), .names = "{.col}_s"))
+  ### END CHANGE
   iqr <- IQR(d[[index]])
   d %>% mutate(Wc = W - mean(W), W2 = Wc^2,
                Rc = (.data[[index]] - mean(.data[[index]])) / iqr,
@@ -343,7 +411,14 @@ prep <- function(d, index) {
                Uc = U - mean(U),
                lny = log(n_years) - mean(log(n_years)))
 }
-form <- function(resp) as.formula(paste(resp, "~ Wc * Rc + W2 + dCc + Uc + lny + (1 | dataset)"))
+### CHANGED (XZ 2026-12-18), change 7: EIVE terms added to the formula. Original:
+###   form <- function(resp) as.formula(paste(resp, "~ Wc * Rc + W2 + dCc + Uc + lny + (1 | dataset)"))
+# eive_rhs: " + dM_s + dN_s + dR_s + dL_s", or "" if eive_terms is empty
+eive_cols <- if (length(eive_terms)) paste0(eive_terms, "_s") else character(0)
+eive_rhs <- paste(sprintf(" + %s", eive_cols), collapse = "")
+form <- function(resp) as.formula(paste0(resp, " ~ Wc * Rc + W2 + dCc + Uc + lny", eive_rhs,
+                                         " + (1 | dataset)"))
+### END CHANGE
 
 ####################################################################################
 #####################   4. Question A: primary model and checks   ##################
@@ -392,7 +467,10 @@ res_A %>% filter(set == "min3", response == "dCIT") %>% as_tibble() %>% print(n 
 for (v in c("BIO5", "BIO6")) {
   d <- prep(filter(model_data, set == "min3", variable == v), main_index)
   cat("\n", v, "- correlations (|r| >", r_max, "flagged):\n")
-  cm <- cor(d[, c("Wc", "Rc", "dCc", "Uc", "lny")])
+  ### CHANGED (XZ 2026-12-18), change 7: EIVE terms added. Original:
+  ###   cm <- cor(d[, c("Wc", "Rc", "dCc", "Uc", "lny")])
+  cm <- cor(d[, c("Wc", "Rc", "dCc", "Uc", "lny", eive_cols)])
+  ### END CHANGE
   print(round(cm, 2))
   cat("VIF (>", vif_max, "flagged):\n")
   vf <- vif_fixed(fits_A[[paste("min3", v, "dCIT", sep = "|")]])
@@ -439,8 +517,13 @@ if (run_matern) {
                                      crs = "EPSG:4326"), "EPSG:3035")
     d$x_km <- terra::crds(xy)[, 1] / 1000
     d$y_km <- terra::crds(xy)[, 2] / 1000
-    m <- fitme(dCIT ~ Wc * Rc + W2 + dCc + Uc + lny + (1 | dataset) + Matern(1 | x_km + y_km),
+    ### CHANGED (XZ 2026-12-18), change 7: EIVE terms added. Original:
+    ###   m <- fitme(dCIT ~ Wc * Rc + W2 + dCc + Uc + lny + (1 | dataset) + Matern(1 | x_km + y_km),
+    ###              data = d, method = "REML")
+    m <- fitme(as.formula(paste0("dCIT ~ Wc * Rc + W2 + dCc + Uc + lny", eive_rhs,
+                                 " + (1 | dataset) + Matern(1 | x_km + y_km)")),
                data = d, method = "REML")
+    ### END CHANGE
     s <- summary(m, details = FALSE, verbose = FALSE)$beta_table
     data.frame(variable = v, term = rownames(s), estimate = s[, 1], se = s[, 2], row.names = NULL)
   }))
@@ -461,7 +544,11 @@ res_B <- bind_rows(lapply(c("BIO5", "BIO6"), function(v) {
     filter(if_all(all_of(names(index_types)), ~ !is.na(.x)))
   # Reference model without any index
   d_ref <- prep(d0, names(index_types)[1])
-  m0 <- lmer(dCIT ~ Wc + W2 + dCc + Uc + lny + (1 | dataset), data = d_ref, REML = FALSE)
+  ### CHANGED (XZ 2026-12-18), change 7: EIVE terms added. Original:
+  ###   m0 <- lmer(dCIT ~ Wc + W2 + dCc + Uc + lny + (1 | dataset), data = d_ref, REML = FALSE)
+  m0 <- lmer(as.formula(paste0("dCIT ~ Wc + W2 + dCc + Uc + lny", eive_rhs, " + (1 | dataset)")),
+             data = d_ref, REML = FALSE)
+  ### END CHANGE
   out <- future_lapply(names(index_types), function(ix) {
     d <- prep(d0, ix)
     m <- lmer(form("dCIT"), data = d, REML = FALSE)
@@ -508,7 +595,11 @@ if (!is.null(fig_dir)) {
   writexl::write_xlsx(list(Question_A = res_A, Question_B = res_B, Correlogram = correlogram),
                       file.path(fig_dir, paste0("Refugia_models", method_tag, out_tag, ".xlsx")))
 }
+### CHANGED (XZ 2026-12-18), change 7: eive_terms and min_eive_species saved too
+### (read by 09d_v2). Original first line:
+###   save(warming, eobs_annual, canopy, model_data, res_A, res_B, correlogram, fits_A, canopy_measure,
 save(warming, eobs_annual, canopy, model_data, res_A, res_B, correlogram, fits_A, canopy_measure,
+     eive_terms, min_eive_species,
      file = file.path(cit_dir, paste0("Step3_Refugia_models", method_tag, out_tag, ".RData")))
 ### END CHANGE
 
